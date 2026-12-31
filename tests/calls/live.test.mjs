@@ -193,6 +193,21 @@ test('unconfirmed public route never generates a live invitation',async()=>{
   assert.equal(detached,true);
   assert.equal(calls.busy,false);
 });
+test('a dropped connector or setup deadline reports failure, not a user cancellation',async()=>{
+  for(const cause of ['exit','timeout']){
+    let time=100000,disconnect;
+    const phases=[];
+    const calls=createCalls({now:()=>time,onStatus:s=>phases.push(s),
+      expose:async({onExit})=>{disconnect=onExit;return {origin:testHost,stop(){}};},
+      verify:async()=>{
+        if(cause==='timeout')time+=149000;
+        else {disconnect();throw Error('aborted');}
+      }});
+    await assert.rejects(calls.invite(),/tunnel/);
+    assert.deepEqual(phases,['opening','failed']);
+    assert.equal(calls.busy,false);
+  }
+});
 test('a cancelled setup cannot publish an old invitation or write back a turn',async()=>{
   let resume,disposed=0;
   const phases=[];

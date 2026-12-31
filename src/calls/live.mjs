@@ -658,9 +658,10 @@ export function createCalls({key,subscription=false,readContext,callDefaults=()=
         c.portUnavailable=c.desktop&&!c.origin&&['EADDRINUSE','EACCES'].includes(e.code);
         if(c.fixed)c.phoneIssue=['EADDRINUSE','EACCES'].includes(e.code)?'occupied':c.origin?'route':'connector';
         stop('failed');
-        throw new Error(c.portUnavailable?'desktopPort':c.desktop?'desktop':c.fixed?'fixedTunnel':'tunnel');
       }
-      throw new Error('cancelled');
+      // The connector exit handler and the setup timer may already have stopped this call.
+      if(c.phase!=='failed')throw new Error('cancelled');
+      throw new Error(c.portUnavailable?'desktopPort':c.desktop?'desktop':c.fixed?'fixedTunnel':'tunnel');
     }
   }
   return {invite,stop,refreshInvitation,

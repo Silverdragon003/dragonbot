@@ -431,7 +431,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
     // Do not hold up other private messages (including /挂断) while DNS propagates.
     const timer=msg?setTimeout(()=>{
       if(allowed()&&!lifetime?.aborted&&voice.phase==='opening')
-        notice=passive(copy?.waiting||'通话还在准备中，稍等一下。').catch(()=>{});
+        notice=passive('正在准备通话链接。发 /通话 状态 查看进度，发 /挂断 取消。').catch(()=>{});
     },4800):null;
     try{
       const opening=voice.invite({accelerated,video,...(preferred?{preferred}:{})});

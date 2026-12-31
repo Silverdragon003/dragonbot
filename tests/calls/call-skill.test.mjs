@@ -244,19 +244,25 @@ test('a refused dynamic invitation falls back to QR instructions only on its ori
   assert.doesNotMatch(sent[1].text,/https|趁茶还热/);
 });
 
-test('an opening notice uses its own line only for a slow tunnel, with the correct QQ anchor and deadline',async t=>{
+test('a slow tunnel shows local progress and a repeated request leaves the first invitation intact',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   const opening=Promise.withResolvers();
   const f=fixture(undefined,{composeInvite:async()=>({callCopy:{waiting:'等我把猫从键盘上抱走。',greeting:'好啦，换你跟我说话。'}})});
-  f.voice.invite=()=>{f.phase('opening');return opening.promise;};
+  f.voice.invite=options=>{f.calls.push(options);f.phase('opening');return opening.promise;};
   await f.send('/通话');
   t.mock.timers.tick(4799);assert.equal(f.messages.length,0);
   t.mock.timers.tick(1);await flush();
-  assert.equal(f.messages[0].content,'等我把猫从键盘上抱走。');
+  assert.equal(f.messages[0].content,'正在准备通话链接。发 /通话 状态 查看进度，发 /挂断 取消。');
+  await f.send('/通话');
+  assert.equal(f.calls.length,1);
+  assert.equal(f.questions.length,0);
+  assert.equal(f.stops,0);
+  assert.match(f.messages[1].content,/通话链接/);
   f.phase('ready');f.voice.inviteRemaining=23500;
   opening.resolve(link);await flush();
-  assert.equal(f.messages.length,2);assert.match(f.messages[1].content,/^好啦，换你跟我说话。\n.*还剩 24 秒/);
-  assert.deepEqual(f.messages.map(m=>[m.seq,m.target.msgId]),[[1,'qq1'],[2,'qq1']]);
+  assert.equal(f.messages.length,3);assert.match(f.messages[2].content,/^好啦，换你跟我说话。\n.*还剩 24 秒/);
+  assert.ok(f.messages[2].content.endsWith(link));
+  assert.deepEqual(f.messages.map(m=>[m.seq,m.target.msgId]),[[1,'qq1'],[1,'qq2'],[2,'qq1']]);
 });
 
 test('a slow writer cannot block cancellation, race a newer invitation or post after a disconnect',async()=>{
