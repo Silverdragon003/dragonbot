@@ -1266,8 +1266,8 @@
                   <TextBlock Text="桌宠" Style="{StaticResource Label}"/>
                   <TextBlock Name="PetHint" Style="{StaticResource Small}" Margin="0,4,0,0" Text="把这位伙伴的 Live2D 形象放到桌面上"/>
                 </StackPanel>
-                <Button Name="PetReset" Grid.Column="2" Style="{StaticResource Plain}" Content="恢复位置" Foreground="#6957B7"
-                        Margin="0,0,12,0" Visibility="Collapsed" ToolTip="回到主屏幕并恢复默认大小"/>
+                <Button Name="PetReset" Grid.Column="2" Style="{StaticResource Plain}" Content="恢复默认" Foreground="#6957B7"
+                        Margin="0,0,12,0" Visibility="Collapsed" ToolTip="让这位桌宠回到主屏幕，恢复默认大小和 100% 不透明度"/>
                 <CheckBox Name="PetEnabled" Grid.Column="3" Style="{StaticResource Switch}" AutomationProperties.Name="显示这位伙伴的桌宠"/>
               </Grid>
               <StackPanel Name="PetOptions" Visibility="Collapsed">

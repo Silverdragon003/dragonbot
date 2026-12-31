@@ -534,7 +534,7 @@ function Receive-CompanionEvent($slot,$item){
         'inviteDeclined' {$slot.pendingCall=$false;return}
         'desktopDeclined' {
             $slot.pendingCall=$false
-            if($item.wake){Receive-PetCall $slot $item;return}
+            if($item.wake -or $item.pet){Receive-PetCall $slot $item;return}
             if($selected){Receive-State $item};return
         }
         'callMenu' {$slot.menu=$item}
@@ -542,7 +542,7 @@ function Receive-CompanionEvent($slot,$item){
         'liveStatus' {
             $slot.pendingCall=$false
             $slot.live=$item
-            if($item.wake){Receive-PetCall $slot $item}
+            if($item.wake -or $item.pet){Receive-PetCall $slot $item}
             if($item.desktop -and $item.localUrl){
                 if($selected){Receive-State $item}
                 $item.localUrl=$null

@@ -152,7 +152,7 @@ function startProfile(login){
       onStatus:(phase,url,local,expiresAt)=>{
       if(phase==='opening')native?.cancel();
       // Only the panel's private pipe receives the loopback capability.
-      if(local?.desktop)emit('liveStatus',{phase,desktop:true,video:local.video,...(local.wake?{wake:true}:{}),
+      if(local?.desktop)emit('liveStatus',{phase,desktop:true,video:local.video,...(local.wake?{wake:true}:{}),...(local.pet?{pet:true}:{}),
         ...(local.portUnavailable?{portUnavailable:true}:{}),...(url?{localUrl:url,expiresAt}:{})});
       else emit('liveStatus',{phase,...(local?.fixed?{fixed:true,phoneIssue:local.phoneIssue}:{}),
         ...(url?{matrix:matrixOf(url),expiresAt}:{})});
@@ -324,10 +324,11 @@ input.on('line',async line=>{
     if(item?.type==='bili'&&['login','cancel','logout','resume'].includes(item.action)){
       await localBili?.(item.action);return;
     }
-    if(item?.type==='call'&&['new','end','desktop-voice','desktop-video','desktop-wake'].includes(item.action)){
+    if(item?.type==='call'&&['new','end','desktop-voice','desktop-video','desktop-wake','desktop-pet'].includes(item.action)){
       const accepted=await localCall?.(item.action);
       if(!accepted&&item.action==='new')emit('inviteDeclined');
-      if(!accepted&&item.action.startsWith('desktop-'))emit('desktopDeclined',item.action==='desktop-wake'?{wake:true}:{});
+      if(!accepted&&item.action.startsWith('desktop-'))emit('desktopDeclined',
+        item.action==='desktop-wake'?{wake:true}:item.action==='desktop-pet'?{pet:true}:{});
       return;
     }
     if(item?.type!=='preference')return;

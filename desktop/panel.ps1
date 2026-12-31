@@ -1206,6 +1206,10 @@ function Update-LiveView([string]$phase,$rows=$null,[bool]$desktop=$false,[bool]
 }
 function Send-LiveAction([string]$action) {
     if(!$script:worker -or $action -notin @('new','end','desktop-voice','desktop-video')){return}
+    if($action -ne 'end' -and ($script:petDial -or $script:petCallWindow)){
+        Show-Feedback '请先结束桌宠通话。' $true
+        return
+    }
     if($action -in @('desktop-voice','desktop-video')){
         if(!$script:connected -or !$script:hasReport -or $script:pendingDesktop -or $script:callPhase -in @('opening','ready','connecting','active')){return}
         $script:pendingDesktop=$action
@@ -1378,7 +1382,15 @@ function Receive-State($item) {
             $uiLiveTitle.Text='电脑通话端口暂不可用'
             $uiLiveHint.Text='请检查本机端口 5200 是否被其他程序占用，释放后再拨打。'
         }
-          if(!$script:replaying -and $desktop -and $item.phase -eq 'ready' -and !$item.wake){
+        if($desktop -and ($item.wake -or $item.pet) -and $item.phase -in $script:petBusyPhases){
+            $uiLiveBadge.Text='桌宠通话'
+            if($item.phase -eq 'opening'){$uiLiveTitle.Text='正在准备桌宠通话…'}
+            if($item.phase -eq 'ready'){
+                $uiLiveTitle.Text=if($item.wake){'桌宠正在接听…'}else{'在桌宠旁开始通话'}
+                $uiLiveHint.Text='接通后可在桌宠旁点「共享屏幕」，选择要给她看的窗口。'
+            }
+            if($item.phase -eq 'active'){$uiLiveHint.Text='在桌宠旁静音、共享屏幕或挂断。鼠标穿透时，可右键托盘图标打开「桌宠」。'}
+        }elseif(!$script:replaying -and $desktop -and $item.phase -eq 'ready' -and !$item.wake -and !$item.pet){
             Open-DesktopCall $item.localUrl ([bool]$item.video)
         }
         Write-State $script:state

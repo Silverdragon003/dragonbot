@@ -392,11 +392,11 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
   // Local launches never send a QQ invitation.
   async function localCall(action){
     if(action==='end'){stopCall();return;}
-    const wake=action==='desktop-wake';
-    const desktop=wake||action==='desktop-voice'||action==='desktop-video';
+    const wake=action==='desktop-wake',pet=action==='desktop-pet';
+    const desktop=wake||pet||action==='desktop-voice'||action==='desktop-video';
     if((!desktop&&action!=='new')||!canCall()||!voice||voice.busy)return false;
     try{
-      await voice.invite(desktop?{desktop:true,video:action==='desktop-video',...(wake?{wake:true}:{})}:undefined);
+      await voice.invite(desktop?{desktop:true,video:action==='desktop-video',...(wake?{wake:true}:{}),...(pet?{pet:true}:{})}:undefined);
       return true;
     }catch{return false;}
   }
