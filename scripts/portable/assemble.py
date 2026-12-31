@@ -72,7 +72,7 @@ def public_files(repo, build, full):
 
 
 def runtime_packages(repo, build, index):
-    # The offline installer can predate the source tree layered on its runtime.
+    # The staged dependencies may be older than the application source.
     pins = json.loads(checked(repo, 'package-lock.json').read_text('utf-8'))['packages']
     installed = json.loads(checked(build, 'DragonBot/node_modules/.package-lock.json').read_text('utf-8'))['packages']
     required = set()
@@ -83,7 +83,7 @@ def runtime_packages(repo, build, index):
         package = installed.get(name, {})
         if (manifest not in index or package.get('version') != pin['version'] or
                 not pin.get('integrity') or package.get('integrity') != pin['integrity']):
-            raise ValueError(f'运行包依赖与源码锁文件不匹配，请更新离线安装包并重新构建 {name}')
+            raise ValueError(f'运行包依赖与源码锁文件不匹配，请更新构建依赖后重试 {name}')
         required.add(manifest)
     return required
 

@@ -181,6 +181,8 @@
               <Trigger Property="Tag" Value="callMinutes"><Setter TargetName="Unit" Property="Text" Value="分钟"/></Trigger>
               <Trigger Property="Tag" Value="inviteMinutes"><Setter TargetName="Unit" Property="Text" Value="分钟"/></Trigger>
               <Trigger Property="Tag" Value="asrPauseMs"><Setter TargetName="Unit" Property="Text" Value="毫秒"/></Trigger>
+              <Trigger Property="Tag" Value="sightCameraEdge"><Setter TargetName="Unit" Property="Text" Value="像素"/></Trigger>
+              <Trigger Property="Tag" Value="sightScreenEdge"><Setter TargetName="Unit" Property="Text" Value="像素"/></Trigger>
               <Trigger Property="Tag" Value="rvcIndexRate"><Setter TargetName="Unit" Property="Text" Value="%"/></Trigger>
               <Trigger Property="Tag" Value="rvcPitch"><Setter TargetName="Unit" Property="Text" Value="半音"/></Trigger>
               <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Field" Property="BorderBrush" Value="#B9AFE7"/></Trigger>
@@ -1581,7 +1583,7 @@
           <Border Style="{StaticResource Card}" Padding="20,17,20,12">
             <Grid>
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-              <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="14"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+              <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="14"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
               <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition Width="86"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                 <TextBlock Text="最长通话" Style="{StaticResource Label}" VerticalAlignment="Center"/>
@@ -1619,13 +1621,31 @@
               <TextBlock Grid.Row="3" Grid.ColumnSpan="3" Style="{StaticResource Small}" Margin="0,11,0,0" TextWrapping="Wrap"
                          Text="切到后台后，通话、已分享的画面和录制会继续。电脑录横屏，手机录竖屏。"/>
               <Grid Grid.Row="4" Grid.ColumnSpan="3" Margin="0,14,0,2">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="86"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="110"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                 <TextBlock Text="性能计时" Style="{StaticResource Label}" VerticalAlignment="Center"/>
                 <TextBlock Grid.Column="1" Name="CallTimingHint" Style="{StaticResource Small}" Margin="0,0,12,0" VerticalAlignment="Center"
                            Text="本地识别可看分段耗时，GPT-Live 可看转写和出声时间。接听前可临时开关。" TextWrapping="Wrap"/>
                 <CheckBox Grid.Column="2" Name="CallTiming" Style="{StaticResource Switch}" IsChecked="False"
                           AutomationProperties.Name="性能计时" AutomationProperties.HelpText="{Binding Text, ElementName=CallTimingHint}"
                           ToolTip="为这位伙伴默认开启性能计时。通话页显示每轮耗时和平均值，计时不记录对话内容。"/>
+              </Grid>
+              <Grid Grid.Row="5" Grid.ColumnSpan="3" Margin="0,12,0,2" Name="ModelStreamingRow" Visibility="Collapsed">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="110"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <TextBlock Text="模型流式回复" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+                <TextBlock Grid.Column="1" Name="ModelStreamingHint" Style="{StaticResource Small}" Margin="0,0,12,0" VerticalAlignment="Center"
+                           Text="模型写好第一小句就可以开始配音。" TextWrapping="Wrap"/>
+                <CheckBox Grid.Column="2" Name="ModelStreaming" Style="{StaticResource Switch}" IsChecked="False"
+                          AutomationProperties.Name="模型流式回复" AutomationProperties.HelpText="{Binding Text, ElementName=ModelStreamingHint}"
+                          ToolTip="仅用于本地语音识别通话。关闭后，等模型写完回复再配音。"/>
+              </Grid>
+              <Grid Grid.Row="6" Grid.ColumnSpan="3" Margin="0,12,0,2">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="110"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <TextBlock Text="语音流式播放" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+                <TextBlock Grid.Column="1" Name="AudioStreamingHint" Style="{StaticResource Small}" Margin="0,0,12,0" VerticalAlignment="Center"
+                           Text="所有支持流式播放的声线都能边合成边播放。" TextWrapping="Wrap"/>
+                <CheckBox Grid.Column="2" Name="AudioStreaming" Style="{StaticResource Switch}" IsChecked="True"
+                          AutomationProperties.Name="语音流式播放" AutomationProperties.HelpText="{Binding Text, ElementName=AudioStreamingHint}"
+                          ToolTip="只影响通话配音。关闭后，每段语音合成完再播放。"/>
               </Grid>
             </Grid>
           </Border>
@@ -1717,26 +1737,47 @@
               </Grid>
             </StackPanel>
           </Border>
-          <Border Name="SubscriptionSightOptions" Visibility="Collapsed" Style="{StaticResource Card}" Padding="20,14,20,15" Margin="0,14,0,0">
+          <Border Name="SubscriptionSightOptions" Visibility="Collapsed" Style="{StaticResource Card}" Padding="20,14,20,15" Margin="0,14,0,0"
+                  AutomationProperties.HelpText="{Binding Text, ElementName=SightScope}">
             <StackPanel>
               <DockPanel>
                 <TextBlock Style="{StaticResource Label}" Text="看图间隔" VerticalAlignment="Center"/>
                 <TextBlock Name="SightScope" Style="{StaticResource Small}" Margin="17,0,0,0" VerticalAlignment="Center" TextWrapping="Wrap"
-                           Text="仅用于本地识别和 GPT-Live 订阅通话。GPT-Live API 直接接收视频，不受此间隔影响。"
+                           Text="看图设置仅用于本地识别和 GPT-Live 订阅。GPT-Live API 直接接收视频。"
                            ToolTip="开镜头或共享屏幕时，通话辅助模型会参考最近 3 轮对话和上一帧的描述。"/>
               </DockPanel>
               <Grid Margin="0,12,0,0">
                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="16"/><ColumnDefinition/></Grid.ColumnDefinitions>
                 <StackPanel>
-                  <TextBlock Text="你说话时的最短间隔" Foreground="#565676" FontSize="13" Margin="1,0,0,5"/>
-                  <TextBox Name="SightActive" Tag="sightActive" Style="{StaticResource CallNumber}" AutomationProperties.Name="说话时看图间隔" AutomationProperties.HelpText="{Binding Text, ElementName=SightScope}" ToolTip="默认 2.5 秒。你说话或她准备就新画面搭话时，按这个间隔检查变化。"/>
+                  <TextBlock Text="互动时的最短间隔" Foreground="#565676" FontSize="13" Margin="1,0,0,5"/>
+                  <TextBox Name="SightActive" Tag="sightActive" Style="{StaticResource CallNumber}" AutomationProperties.Name="互动时看图间隔" ToolTip="默认 2.5 秒。适用于 GPT-Live 订阅听你说话时，以及伙伴准备根据新画面搭话时。本地识别在你说完后立即取图。"/>
                 </StackPanel>
                 <StackPanel Grid.Column="2">
                   <TextBlock Text="安静时的最短间隔" Foreground="#565676" FontSize="13" Margin="1,0,0,5"/>
-                  <TextBox Name="SightIdle" Tag="sightIdle" Style="{StaticResource CallNumber}" AutomationProperties.Name="安静时看图间隔" AutomationProperties.HelpText="{Binding Text, ElementName=SightScope}" ToolTip="默认 6 秒。画面明显变化才会更新，关闭主动搭话后也能看图。"/>
+                  <TextBox Name="SightIdle" Tag="sightIdle" Style="{StaticResource CallNumber}" AutomationProperties.Name="安静时看图间隔" ToolTip="默认 6 秒。画面明显变化才会更新，关闭主动搭话后也能看图。"/>
                 </StackPanel>
               </Grid>
-              <TextBlock Style="{StaticResource Small}" Margin="0,8,0,0" LineHeight="19" TextWrapping="Wrap" Text="可填 1–300 秒，支持一位小数。画面没变化时不重复发送，间隔越短，看图次数和用量可能越多。"/>
+              <TextBlock Style="{StaticResource Small}" Margin="0,8,0,0" LineHeight="19" TextWrapping="Wrap" Text="可填 1–300 秒，支持一位小数。本地识别在你说完后立即取图，不受这里的间隔限制。"/>
+              <Border Height="1" Background="#EBEEF5" Margin="0,14,0,14"/>
+              <DockPanel>
+                <TextBlock Style="{StaticResource Label}" Text="看图清晰度" VerticalAlignment="Center"/>
+                <TextBlock Style="{StaticResource Small}" Margin="17,0,0,0" VerticalAlignment="Center" TextWrapping="Wrap"
+                           Text="只调整发给模型的图片。超过上限时等比缩小，小图不放大。预览和录像不受影响。"/>
+              </DockPanel>
+              <Grid Margin="0,12,0,0">
+                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="16"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                <StackPanel>
+                  <TextBlock Text="摄像头长边上限" Foreground="#565676" FontSize="13" Margin="1,0,0,5"/>
+                  <TextBox Name="SightCameraEdge" Tag="sightCameraEdge" Style="{StaticResource CallNumber}" AutomationProperties.Name="摄像头长边上限"
+                           ToolTip="默认 720 像素。例如 1280×720 的画面会缩至 720×405。想看清细节时可以调高。"/>
+                </StackPanel>
+                <StackPanel Grid.Column="2">
+                  <TextBlock Text="共享屏幕长边上限" Foreground="#565676" FontSize="13" Margin="1,0,0,5"/>
+                  <TextBox Name="SightScreenEdge" Tag="sightScreenEdge" Style="{StaticResource CallNumber}" AutomationProperties.Name="共享屏幕长边上限"
+                           ToolTip="默认 1728 像素。例如 1920×1080 的画面通常会缩至 1728×972。"/>
+                </StackPanel>
+              </Grid>
+              <TextBlock Style="{StaticResource Small}" Margin="0,8,0,0" LineHeight="19" TextWrapping="Wrap" Text="可填 320–1728 之间的整数。上限越高，流量和模型用量可能越高。"/>
             </StackPanel>
           </Border>
           <Border Name="PhoneCard" Style="{StaticResource Card}" Padding="20,14,20,15" Margin="0,14,0,0">
@@ -2300,12 +2341,6 @@
                 </UniformGrid>
                 <TextBlock Name="VoiceEditModelWarning" Foreground="#975814" TextWrapping="Wrap" FontSize="12" Margin="0,6,0,0" Visibility="Collapsed"/>
                 <StackPanel Name="VoiceEditTranscriptField" Margin="0,10,0,0" Visibility="Collapsed">
-                  <DockPanel Margin="0,0,0,8">
-                    <CheckBox Name="VoiceEditBreezeStreaming" DockPanel.Dock="Right" Style="{StaticResource Switch}" IsChecked="True"
-                              AutomationProperties.Name="流式播放" AutomationProperties.HelpText="{Binding Text, ElementName=VoiceEditStreamingHint}"/>
-                    <TextBlock Style="{StaticResource Label}" VerticalAlignment="Center" Text="流式播放"/>
-                    <TextBlock Name="VoiceEditStreamingHint" Style="{StaticResource Small}" VerticalAlignment="Center" Margin="12,0,8,0"/>
-                  </DockPanel>
                   <TextBlock Style="{StaticResource Small}" Text="参考音逐字稿 · Breeze 必填，请照录音原话填写" Margin="0,0,0,5"/>
                   <Border BorderBrush="#DDDDEE" Background="#F9F9FD" BorderThickness="1" CornerRadius="8" Padding="8,5">
                     <TextBox Name="VoiceEditRefText" MaxLength="1000" Background="Transparent" BorderThickness="0" FontSize="13.5" Height="62" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Breeze 参考音逐字稿"/>
@@ -2389,12 +2424,6 @@
               </UniformGrid>
               <TextBlock Name="ImportModelWarning" Foreground="#975814" TextWrapping="Wrap" FontSize="12" Margin="0,6,0,0" Visibility="Collapsed"/>
               <StackPanel Name="ImportTranscriptField" Margin="0,10,0,0" Visibility="Collapsed">
-                <DockPanel Margin="0,0,0,8">
-                  <CheckBox Name="ImportBreezeStreaming" DockPanel.Dock="Right" Style="{StaticResource Switch}" IsChecked="True"
-                            AutomationProperties.Name="流式播放" AutomationProperties.HelpText="{Binding Text, ElementName=ImportStreamingHint}"/>
-                  <TextBlock Style="{StaticResource Label}" VerticalAlignment="Center" Text="流式播放"/>
-                  <TextBlock Name="ImportStreamingHint" Style="{StaticResource Small}" VerticalAlignment="Center" Margin="12,0,8,0"/>
-                </DockPanel>
                 <TextBlock Style="{StaticResource Small}" Text="参考音逐字稿 · Breeze 必填，请照录音原话填写" Margin="0,0,0,5"/>
                 <Border BorderBrush="#DDDDEE" Background="#F9F9FD" BorderThickness="1" CornerRadius="8" Padding="8,5">
                   <TextBox Name="ImportRefText" MaxLength="1000" Background="Transparent" BorderThickness="0" FontSize="13.5" Height="62" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Breeze 参考音逐字稿"/>

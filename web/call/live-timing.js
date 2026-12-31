@@ -8,8 +8,8 @@ window.AstraTiming=(()=>{
   const rows=[],packets=new Map();
   const sheet=el('timingSheet'),clock=el('clockBox'),badge=el('timingBadge');
   const seconds=ms=>(ms/1000).toFixed(2)+' 秒';
-  const labels={pause:'静音断句',asr:'语音识别',view:'等候画面',model:'模型完整回复',
-    prepare:'调度与准备',tts:'配音首包',whole:'整句配音',relay:'传输与排队',play:'缓冲到出声'};
+  const labels={pause:'静音断句',asr:'语音识别',view:'等候画面',model:'模型首段回复',
+    prepare:'调度与准备',tts:'配音首包',whole:'首段配音',relay:'传输与排队',play:'缓冲到出声'};
   const liveLabels={input:'你的末段转写',reply:'她的首段转写',total:'她开始出声',gap:'转写到出声'};
   let enabled=false,local=false,ctx,watch,queued,callStart,latestValues;
   function summary(){
@@ -216,7 +216,7 @@ window.AstraTiming=(()=>{
     clock.title='查看性能计时';
     badge.hidden=false;badge.textContent='性能计时';
     el('timingNote').textContent=(local?
-      '从最后一段语音结束算到首个有声片段预计播放。模型计完整请求，流式配音计首包，整句配音计合成完成。调度与准备含记忆检索等，传输与排队为两端差值。':
+      '从最后一段语音结束算到首个有声片段预计播放。模型计到首段台词可配音，未分段时计到完整回复。流式配音计首包，整段配音计合成完成。调度与准备含记忆检索等，传输与排队为两端差值。':
       'GPT-Live 从你说完起算。转写按本页收到文字计时，出声按首个有声片段估算。原声可能早于转写，— 表示未匹配。抢话、噪声或后台限速会影响精度。')+
       ' 仅在本页保留计时数据，关闭后清空。';
     summary();

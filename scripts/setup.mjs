@@ -120,9 +120,9 @@ export async function menu(ask,initial=sourceMode()){
   console.log('\n下载源 · '+sourceNames[mode]+'    输入 M 更换，仅本次安装生效。');
   if(mode==='offline'){
     const type=bundleType();
-    console.log(type==='full'?'完整离线包 · 输入 D 2 3 4 安装基础组件、原版中文、日语和 Qwen3-ASR。旧包补装 INT4 请先按 M 换到在线源。':
-      type==='base'?'基础离线包 · 回车即可安装。如需 1–4，先输入 M 切到在线源，或使用完整离线包。':
-        '只读取随包文件，不联网下载。需要补装未打包的组件时请先切换下载源。');
+    console.log(type==='full'?'输入 D 2 3 4 可安装默认组件、原版中文配音、日语配音和 Qwen3-ASR。下载 INT4 请先按 M 切换下载源。':
+      type==='base'?'按回车安装默认组件。下载第 1–4 项可选模型，请先按 M 切换下载源。':
+        '只读取本机文件，不联网下载。缺少组件时请按 M 切换下载源。');
   }
   else if(mode!=='official')console.log('可从第三方镜像下载公开组件，按项目清单校验。仅使用原站请选「仅官方源」。');
   console.log('\n回车或 D  默认安装（基础环境和第 5–11 项）');
@@ -158,7 +158,7 @@ export async function menu(ask,initial=sourceMode()){
   const voices=['breeze-int4','breeze','ja'].filter(k=>plan.selected.has(k)&&!plan.localPaths?.has(k));
   if(voices.length){
     console.log('\n已选 '+voices.map(k=>components[k]).join('、')+'。');
-    console.log((mode==='offline'?'将使用随包的 Python、PyTorch 等。':'另需下载 Python、PyTorch 等。')+'建议预留 '+(15*voices.length+(voices.includes('breeze')?5:0))+' GB。');
+    console.log((mode==='offline'?'将使用本机已有的 Python、PyTorch 安装文件。':'另需下载 Python、PyTorch 等。')+'建议预留 '+(15*voices.length+(voices.includes('breeze')?5:0))+' GB。');
     if(voices.includes('breeze')||voices.includes('breeze-int4')){
       console.log('两版 Breeze 均需显卡支持 BF16。INT4 可单独安装，已有完整环境将优先复用。');
       if(voices.includes('breeze-int4'))console.log('INT4 量化版 · https://huggingface.co/alimpfard/breeze-tts-2-int4');

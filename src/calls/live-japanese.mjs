@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {sessionBudget} from './call-options.mjs';
 import {setTimeout as wait} from 'node:timers/promises';
-import {voiceFeed,mandarinLine,speechIssue,streamPcm} from './live-hybrid.mjs';
+import {voiceFeed,mandarinLine,speechIssue,streamPcm,phraseBoundary} from './live-hybrid.mjs';
 import {networkFailure} from '../subscription/network.mjs';
 import {speechGate} from './live-interruption.mjs';
 import {isBreeze} from './tts-models.mjs';
@@ -68,18 +68,6 @@ function phraseDelivery(){
     return best;
   }
   return {decision,select,clear:()=>choices.clear()};
-}
-
-// Start a complete Mandarin clause while Live is still composing the next.
-// Keep short pickups ("嗯，", "好，") with the answer, and never split a
-// thousands separator even when its following digits arrive in another event.
-function mandarinBoundary(text){
-  let letters=0;
-  for(let i=0;i<text.length;i++){
-    if(/[\p{Script=Han}a-zA-Z]/u.test(text[i]))letters++;
-    if(letters>=6&&/[，,；;]/.test(text[i])&&!/\d/.test(text[i-1]))return i+1;
-  }
-  return 0;
 }
 
 // Live both sees and answers. Its audio track stays silent on the phone.
@@ -179,14 +167,7 @@ export function liveConversation({voice,signal,translate,language='ja',streaming
     // Delimit complete spoken phrases. A pause is the fallback for
     // unpunctuated speech. Never accumulate an unbounded spoken backlog.
     for(;;){
-      const punctuation=finalMark.exec(pending);
-      let n=0;
-      if(punctuation)n=punctuation.index+1;
-      else if(chinese)n=mandarinBoundary(pending);
-      else if(pending.length>=22){
-        const cut=pending.lastIndexOf('、');
-        if(cut>=13)n=cut+1;
-      }
+      let n=phraseBoundary(pending,chinese);
       if(!n&&pending.length>=86)n=Array.from(pending).slice(0,70).join('').length;
       if(!n)break;
       flush(n);
@@ -259,26 +240,32 @@ export function liveConversation({voice,signal,translate,language='ja',streaming
     if(choice){job.tone=choice.style;job.toneCue=choice.id;}
     return job.tone??(expressiveChinese?mandarinTone(job.line):tone(job.line));
   }
+  async function synthesize(job,translated){
+    const {line,signal}=job,style=deliveryTone(job);
+    if(streaming){
+      // Skipping one clip must not cancel the rest of this epoch. A late
+      // Japanese translation can follow the prefix once playback begins.
+      job.cancel=new AbortController();
+      const active=AbortSignal.any([signal,job.cancel.signal]);
+      return streamPcm(voice,line,style,active,header(job),clip=>{
+        job.clip=clip;
+        if(job.sent)feed.publish(clip);
+        else if(queue[0]===job)pump();
+      });
+    }
+    const clip=await voice.speak(line,style,signal);
+    if(signal.aborted)return;
+    // Only whole clips have a subtitle grace period.
+    if(translated&&!job.zh&&captionGrace>0)await Promise.race([translated,wait(captionGrace)]);
+    if(!signal.aborted)job.clip=clip;
+  }
   async function render(job){
     const {raw,signal}=job;
     if(chinese){
       // The spoken line is already its own caption. Never request a translation
       // or use the native Live audio as a second speaker.
       job.zh=job.line=mandarinLine(raw);
-      const style=deliveryTone(job);
-      if(streaming){
-        // Skipping one clip must not cancel the rest of this epoch.
-        job.cancel=new AbortController();
-        const active=AbortSignal.any([signal,job.cancel.signal]);
-        return streamPcm(voice,job.line,style,active,header(job),clip=>{
-          job.clip=clip;
-          if(job.sent)feed.publish(clip);
-          else if(queue[0]===job)pump();
-        });
-      }
-      const clip=await voice.speak(job.line,style,signal);
-      if(!signal.aborted)job.clip=clip;
-      return;
+      return synthesize(job);
     }
     const needJapanese=!kana.test(raw);
     const translated=(async()=>{
@@ -303,11 +290,7 @@ export function liveConversation({voice,signal,translate,language='ja',streaming
     const line=needJapanese?job.line:raw;
     if(!line){job.failed??='translation';return;}
     job.line=line;
-    const clip=await voice.speak(line,deliveryTone(job),signal);
-    if(signal.aborted)return;
-    // A slow subtitle should never hold up the voice indefinitely.
-    if(!job.zh&&captionGrace>0)await Promise.race([translated,wait(captionGrace)]);
-    if(!signal.aborted)job.clip=clip;
+    return synthesize(job,translated);
   }
   function pump(){
     if(ended||!started)return;
@@ -321,6 +304,8 @@ export function liveConversation({voice,signal,translate,language='ja',streaming
     if(first.clip&&!first.sent){
       first.sent=true;first.sentText=first.zh||first.line;
       shown=first;
+      // A translation may have arrived during synthesis or prefetch.
+      if(first.clip.type==='pcm')first.clip.header.zh=first.sentText;
       feed.publish(first.clip.type==='pcm'?first.clip:{type:'speak',...header(first),...first.clip});
     }
     // The worker deadline covers synthesis. Only start the playback deadline

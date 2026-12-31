@@ -16,8 +16,7 @@ import {activeRules,enabledSpecials,renderProfile} from '../../web/call/avatar-o
 import {isStockVoice,voiceName} from './voice-settings.mjs';
 import {canSpeak,openSpeech} from './live-speech.mjs';
 import {isBreeze} from './tts-models.mjs';
-import {voicePaths} from './voice-paths.mjs';
-import {conversation,exchange,speechIssue} from './live-hybrid.mjs';
+import {conversation,exchange,sightPacketChars,speechIssue} from './live-hybrid.mjs';
 import {liveConversation} from './live-japanese.mjs';
 import {canConvert,openConverter} from './live-vc-worker.mjs';
 import {conversionSession,liveSubtitles} from './live-vc.mjs';
@@ -129,7 +128,7 @@ export const cameraOn=(mode,video)=>mode==='on'||(mode==='invite'&&video===true)
 export function createCalls({key,subscription=false,readContext,callDefaults=()=>({}),recordingDefault=()=>'off',onCommit=()=>{},onStatus=()=>{},delegate,translate,
   localAsr=false,localService='',recognizer=startAsr,canRecognize=model=>asrAvailable(undefined,model),describe,judge,
   companionName,provider=subscription?connectSubscription:connectLive,expose=tunnel,verify=verifyOrigin,phoneRoute=()=>null,now=Date.now,artwork=loadArtwork,avatar=loadAvatar,desktopPort=desktopCallPort,
-  available=canSpeak,speech=openSpeech,residentSpeech,breezeStreaming=voicePaths.breezeStreaming,voiceStreaming=()=>true,
+  available=canSpeak,speech=openSpeech,residentSpeech,
   converterAvailable=canConvert,converter=openConverter,makeConversation=conversation,prewarm=false,
   inviteLifetime,maxDuration,callTuning=()=>defaults,conversionSettings=()=>undefined,previewVoice=()=>undefined,heartbeat=38000}){
   const relay=subscription||localAsr;
@@ -152,9 +151,11 @@ export function createCalls({key,subscription=false,readContext,callDefaults=()=
     let rvc;
     try{rvc=conversionSettings();}catch{rvc=null;}
     return {duration,waitMs,topics:topicPolicy(prefs,duration),checked:new Map(),
-      ...(relay?{sightTiming:sightPolicy(prefs)}:{}),
+      ...(relay?{sightTiming:sightPolicy(prefs),
+        sightEdges:{camera:option('sightCameraEdge'),screen:option('sightScreenEdge')}}:{}),
       rvc:rvc?{...rvc}:rvc,
       captionModel:option('captionModel'),callTiming:option('callTiming'),
+      modelStreaming:localAsr&&option('modelStreaming'),audioStreaming:option('audioStreaming'),
       ...(localAsr?{asrModel:option('asrModel'),senseLanguage:option('senseLanguage'),asrPauseMs:option('asrPauseMs')}:{}),
       defaultSound:relay&&prefs.callSound==='vc'?'native':option('callSound'),
       voices:{zh:prefs.ttsZh??defaults.ttsZh,ja:prefs.ttsJa??defaults.ttsJa}};
@@ -335,7 +336,7 @@ export function createCalls({key,subscription=false,readContext,callDefaults=()=
       return end(res,403);
     if(subControl?(!c.socket||!c.control||!c.box):
       ['/api/frame','/api/action','/api/next'].includes(path)&&(!c.hybrid||!c.socket||!c.control))return end(res,403);
-    const data=await read(req,path==='/api/session'?64000:path==='/api/frame'?221500:
+    const data=await read(req,path==='/api/session'?64000:path==='/api/frame'?(relay?sightPacketChars+1024:221500):
       path==='/api/listen'?4*Math.ceil((maxPcm+16)/3)+600:750);
     if(!data||expired(c))return end(res,400);
     if(subControl){
@@ -413,7 +414,7 @@ export function createCalls({key,subscription=false,readContext,callDefaults=()=
       c.wakeUntil=0;
       return end(res,200,{...(companionName?{companionName}:{}),remaining:c.deadline-now(),duration:c.duration,topics:c.topics,video:c.video,...(c.desktop?{desktop:true}:{}),
         ...(wake?{wake:true}:{}),...(c.callTiming?{callTiming:true}:{}),
-        ...(subscription?{subscription:true}:{}),...(relay?{sightTiming:c.sightTiming}:{}),
+        ...(subscription?{subscription:true}:{}),...(relay?{sightTiming:c.sightTiming,sightEdges:c.sightEdges}:{}),
         ...(localAsr?{localAsr:true,localService:subscription?'subscription':localService,
           asrReady:canRecognize(c.asrModel),asrPauseMs:c.asrPauseMs}:{}),
         ...(c.avatar?{avatar:{decisions:!relay&&c.avatar.decisions===true,...(canReact(c.avatar)?{replyCues:true}:{}),...(c.avatar.settings?{
@@ -494,16 +495,18 @@ export function createCalls({key,subscription=false,readContext,callDefaults=()=
       const sight=localAsr?subscriptionSight({append:async()=>{},describe,signal:c.abort.signal,now,sightTiming:c.sightTiming}):null;
       const subscriptionPhone=localAsr&&subscription?createPhoneSession(c.abort.signal):null;
       if(language){
-        // Choose playback once at answer time, independently of any warm QQ worker.
-        const streaming=breezeStreaming===true&&data.breezeStreaming===true&&language==='zh'&&
-          isBreeze(c.voice.model)&&typeof c.voice.stream==='function'&&voiceStreaming(c.voices.zh);
+        // The invitation owns both settings. The client only reports its
+        // playback capability. Legacy clients supported PCM in Chinese only.
+        const canPlayPcm=data.pcmPlayback===true||
+          (data.pcmPlayback===undefined&&language==='zh'&&data.breezeStreaming===true);
+        const streaming=c.audioStreaming&&canPlayPcm&&!converted&&typeof c.voice.stream==='function';
         if(converted){
           c.vcPub=data.pub;
           attachConverter(c);
         }else c.hybrid=direct?liveConversation({language,streaming,voice:c.voice,signal:c.abort.signal,translate:translateCaption,remember,reactions,faces:c.faces,duration:c.duration}):
           makeConversation({language,streaming,voice:c.voice,signal:c.abort.signal,remember,
             delegate:subscriptionPhone?args=>delegate({...args,subscriptionPhone}):delegate,
-            ...(localAsr?{sight,settleMs:40,faces:c.faces,fullContext:true,resetThread:subscriptionPhone?.reset}:{}),
+            ...(localAsr?{sight,modelStreaming:c.modelStreaming,settleMs:40,faces:c.faces,fullContext:true,resetThread:subscriptionPhone?.reset}:{}),
             duration:c.duration,topics:c.topics,topicContext:context});
       }
       const onClosed=({graceful,turns})=>{

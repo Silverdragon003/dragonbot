@@ -65,11 +65,10 @@ $uiImportModelJa.SelectedValue='irodori'
 if((Get-VoiceDraft 'voice').voiceStyles.ja.prompt -ne '穏やかに'){throw 'lost Irodori draft'}
 $uiImportModelJa.SelectedValue='voxcpm'
 if(!$uiImportConfirm.IsEnabled -or $uiImportRefText.Text -ne '核对原文。'){throw 'missing local suggestion'}
-if(!$uiImportBreezeStreaming.IsChecked -or !$uiImportBreezeStreaming.IsEnabled){throw 'new Breeze voice defaults to streaming'}
-$uiImportBreezeStreaming.IsChecked=$false
+if($window.FindName('ImportBreezeStreaming') -or $window.FindName('VoiceEditBreezeStreaming')){throw 'streaming is not a voice setting'}
 $uiImportModelZh.SelectedValue='breeze-int4'
 $int4=Get-VoiceDraft 'voice'
-if($int4.ttsModels.zh -ne 'breeze-int4' -or $int4.refText -ne '核对原文。' -or $int4.breezeStreaming -ne $false -or
+if($int4.ttsModels.zh -ne 'breeze-int4' -or $int4.refText -ne '核对原文。' -or $int4.ContainsKey('breezeStreaming') -or
     $uiImportModelWarning.Visibility -ne 'Collapsed'){throw 'INT4 import draft'}
 $uiImportRefText.Text=''
 if($uiImportConfirm.IsEnabled -or $uiImportTranscriptField.Visibility -ne 'Visible'){throw 'require transcript'}
@@ -87,7 +86,7 @@ $uiImportLanguages.SelectedIndex=0
 $uiImportConfirm.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
 $sent=$script:worker.StandardInput.ToString()|ConvertFrom-Json
 if($sent.ttsModels.zh -ne 'breeze-int4' -or $sent.ttsModels.ja -ne 'voxcpm' -or $sent.refText -ne $uiImportRefText.Text){throw 'missing fields on import'}
-if($sent.breezeStreaming -isnot [bool] -or $sent.breezeStreaming){throw 'import lost opt-out'}
+if($sent.PSObject.Properties['breezeStreaming']){throw 'voice import sent a playback preference'}
 if($sent.voiceStyles.zh.temperature -ne 0.65 -or !$sent.voiceStyles.zh.dynamic -or $sent.voiceStyles.zh.tones.bright -ne '雀跃' -or
     $sent.voiceStyles.zh.prompt -ne '轻巧自然' -or $sent.voiceStyles.ja){throw 'incorrect import style'}
 Receive-FileImport @{request=$sent.request;result='transcript'}
@@ -128,6 +127,7 @@ $edited.soft.Text='特别轻柔'
 if(!$uiVoiceEditSave.IsEnabled){throw 'tone-only edit'}
 $uiVoiceEditSave.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
 $patch=$script:worker.StandardInput.ToString()|ConvertFrom-Json
+if($patch.PSObject.Properties['breezeStreaming']){throw 'voice editor sent a playback preference'}
 if($patch.voiceStyles.zh.tones.soft -ne '特别轻柔' -or $patch.voiceStyles.zh.temperature -ne 0.65){throw 'edit style omitted'}
 Receive-FileImport @{request=$patch.request;result='style'}
 if(!$uiVoiceEditSave.IsEnabled -or $uiVoiceEditStatus.Text -notmatch '风格' -or $edited.soft.Text -ne '特别轻柔'){throw 'did not retain invalid draft'}
@@ -155,33 +155,15 @@ $script:speechEngines.models.voxcpm=$true
 Open-VoiceEditor 'u123'
 if($uiVoiceEditSave.IsEnabled -or $uiVoiceEditModelZh.SelectedValue -ne 'breeze' -or
     $uiVoiceEditModelJa.SelectedValue -ne 'voxcpm' -or $uiVoiceEditRefText.Text -ne $sent.refText){throw 'reopen'}
-if(!$uiVoiceEditBreezeStreaming.IsChecked){throw 'existing voice without streaming field'}
-$uiVoiceEditBreezeStreaming.IsChecked=$false
-if(!$uiVoiceEditSave.IsEnabled){throw 'streaming only edit'}
-$uiVoiceEditSave.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
-$change=$script:worker.StandardInput.ToString()|ConvertFrom-Json
-if($change.voiceId -ne 'u123' -or $change.breezeStreaming -ne $false){throw 'missing stream setting on save'}
-Receive-FileImport @{request=$change.request;result='transcript'}
-$script:worker.StandardInput=[IO.StringWriter]::new()
 $uiVoiceEditList.SelectedValue='u456'
-if($uiVoiceEditBreezeStreaming.IsChecked -or $uiVoiceEditSave.IsEnabled){throw 'stored stream opt-out'}
-$uiVoiceEditBreezeStreaming.IsChecked=$true
-if(!$uiVoiceEditSave.IsEnabled -or !(Get-VoiceDraft 'voiceEdit').breezeStreaming){throw 're-enable streaming'}
-$uiVoiceEditBreezeStreaming.IsChecked=$false
-if($uiVoiceEditSave.IsEnabled){throw 'stream setting restored'}
+if($uiVoiceEditSave.IsEnabled -or (Get-VoiceDraft 'voiceEdit').ContainsKey('breezeStreaming')){throw 'old playback field leaked into voice editor'}
 $uiVoiceEditModelZh.SelectedValue='breeze-int4'
 $int4=Get-VoiceDraft 'voiceEdit'
 if(!$uiVoiceEditSave.IsEnabled -or $int4.ttsModels.zh -ne 'breeze-int4' -or $int4.refText -ne $sent.refText -or
-    $int4.breezeStreaming -ne $false -or $uiVoiceEditTranscriptField.Visibility -ne 'Visible'){throw 'INT4 edit'}
+    $int4.ContainsKey('breezeStreaming') -or $uiVoiceEditTranscriptField.Visibility -ne 'Visible'){throw 'INT4 edit'}
 $uiVoiceEditModelZh.SelectedValue='breeze'
 if($uiVoiceEditSave.IsEnabled){throw 'Breeze variant restored'}
-$script:speechEngines.breezeStreaming=$false
-$uiVoiceEditList.SelectedValue='u123'
-if($uiVoiceEditBreezeStreaming.IsEnabled -or $uiVoiceEditStreamingHint.Text -notmatch '本机已关闭' -or
-    !(Get-VoiceDraft 'voiceEdit').breezeStreaming -or $uiVoiceEditSave.IsEnabled){throw 'global fallback changed voice setting'}
-$script:speechEngines.breezeStreaming=$true
 Open-VoiceEditor 'u123'
-if(!$uiVoiceEditBreezeStreaming.IsEnabled){throw 'stale global override'}
 $uiVoiceEditRefText.Text=''
 if($uiVoiceEditSave.IsEnabled){throw 'accepted empty transcript'}
 $uiVoiceEditRefText.Text='修改原声逐字稿。'
@@ -221,6 +203,7 @@ $script:speechEngines.models['breeze-int4']=$true
 $clip.ttsModels.zh='breeze'
 Sync-CallCenter $false $true
 if($uiAsrSettings.Visibility -ne 'Visible' -or $uiSenseLanguageRow.Visibility -ne 'Visible'){throw 'missing SenseVoice settings'}
+if($uiModelStreamingRow.Visibility -ne 'Visible' -or $uiModelStreaming.IsChecked -or !$uiAudioStreaming.IsChecked){throw 'local streaming defaults'}
 $script:stats.callSound='native'
 Sync-CallCenter $false $true
 if($uiCenterVoice.Tag -ne 'ttsJa' -or !$uiCenterTrial.IsEnabled -or $uiCenterDescription.Text -notmatch 'DeepSeek.*VoxCPM 2'){throw 'Japanese fallback'}
@@ -241,6 +224,7 @@ $script:stats.callSound='zh'
 Sync-CallCenter $false $true
 if($uiCenterDescription.Text -notmatch '订阅.*Breeze TTS 2' -or !$uiCenterTrial.IsEnabled){throw 'subscription dubbing'}
 if($uiAsrSettings.Visibility -ne 'Collapsed'){throw 'local ASR controls in realtime subscription'}
+if($uiModelStreamingRow.Visibility -ne 'Collapsed' -or $uiAudioStreaming.Visibility -ne 'Visible'){throw 'realtime subscription streaming controls'}
 $script:stats.callSound='native'
 Sync-CallCenter $false $true
 if($uiCenterTrialBar.Visibility -ne 'Collapsed' -or $uiCenterDescription.Text -ne 'GPT-Live 订阅'){throw 'native subscription'}
@@ -249,6 +233,7 @@ $script:stats.callSound='ja'
 Sync-CallCenter $false $true
 if($uiCenterDescription.Text -notmatch '日语配音.*VoxCPM 2' -or !$uiCenterTrial.IsEnabled){throw 'API dubbing'}
 if($uiAsrSettings.Visibility -ne 'Collapsed'){throw 'local ASR controls in realtime API'}
+if($uiModelStreamingRow.Visibility -ne 'Collapsed' -or $uiAudioStreaming.Visibility -ne 'Visible'){throw 'realtime API streaming controls'}
 
 # Opening import on QQ must follow the private-chat language, independently
 # of the call center. Use the fake worker and never open a file picker.
@@ -261,7 +246,6 @@ foreach($language in 'zh','ja'){
     [void]$script:worker.StandardInput.GetStringBuilder().Clear()
     Open-FileImport 'voice'
     if($zhInputs.prompt.Text -or $jaInputs.prompt.Text -or $zhInputs.dynamic.IsChecked -or $jaInputs.body.IsExpanded){throw 'stale style on new voice'}
-    if(!$uiImportBreezeStreaming.IsChecked){throw 'new import inherited the previous voice setting'}
     $request=$script:worker.StandardInput.ToString()|ConvertFrom-Json
     if($request.action -ne 'preview' -or $request.kind -ne 'voice' -or
         $uiImportLanguages.SelectedItem.Tag -ne $language){throw 'QQ import language'}

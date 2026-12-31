@@ -135,6 +135,6 @@ def components(build, full):
     for rel, path in tree(checked(stage, 'offline/licenses')):
         result['app/licenses/'+rel] = path
     # Preserve upstream origins and checksums as a provenance document. This
-    # does not enable the offline installer or distribute the download cache.
+    # does not change the default download source or include the download cache.
     result['app/licenses/installer-origins.json'] = checked(stage, 'offline/manifest.json')
     return result

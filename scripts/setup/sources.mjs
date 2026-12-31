@@ -21,7 +21,7 @@ export function bundleType(root=depot){
   }catch{}
   return '';
 }
-export const offlineHint='离线文件缺失或损坏，请重新解压，或在安装菜单输入 M 切换下载源。';
+export const offlineHint='离线文件缺失或损坏，请检查本机文件，或在安装菜单输入 M 切换下载源。';
 
 const github=url=>['https://gh-proxy.com/'+url,'https://gh-proxy.org/'+url];
 // ModelScope has its own namespaces and commit IDs. Pair only the files in

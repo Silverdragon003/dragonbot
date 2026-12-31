@@ -142,7 +142,7 @@ test('校验风格语种、情绪、提示词与温度，无效设置不写入�
   assert.equal(library.resolve(id).voiceStyles.zh.temperature,0.1);
   assert.equal(library.resolve(id).voiceStyles.ja,undefined);
 });
-test('流式开关按声线共享，编辑后跨伙伴生效，保留常驻配音进程',t=>{
+test('旧声线库保留原流式标记供迁移，读取或更新标记无需重启配音进程',t=>{
   const {root,library,put}=setup(t);
   const {id}=put({ttsModels:models,refText,breezeStreaming:false});
   const peer=openReferenceLibrary(root);

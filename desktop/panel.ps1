@@ -180,7 +180,7 @@ function Write-State([string]$phase) {
     } catch {}
 }
 $script:statNames='handled','bubbles','multiReply','webMode','searches','searchEngine','exaCalls','webCalls','calls','tokens','notes','turns','contextTurns','contextChars','contextWindow','contextTrigger','estimatedHistory','summaryTurns','compressions','lastInput','lastCached','lastWritten','lastTurns','lastMode','allInput','allCached','allWritten','temporary','summaryFailed','retrieval','hits','proactive','waiting','pushed','pushLimit','browsed','browseLimit','browseEnabled','result','code','browsePreference','voiceChoice','callMode','cameraMode','autoRecord','hasSilver','hasFrost','hasSugar','biliEnabled','biliSharing','biliReplies','biliComments','biliCount'
-$script:statNames+=@('qqState','chatModel','callAvailable','callMinutes','inviteMinutes','callTiming','sightActive','sightIdle','topicsEnabled','topicIdeas','topicQuiet','topicInterval','topicCooldown','callSound','captionModel','ttsZh','ttsJa')
+$script:statNames+=@('qqState','chatModel','callAvailable','callMinutes','inviteMinutes','callTiming','modelStreaming','audioStreaming','sightActive','sightIdle','sightCameraEdge','sightScreenEdge','topicsEnabled','topicIdeas','topicQuiet','topicInterval','topicCooldown','callSound','captionModel','ttsZh','ttsJa')
 $script:rvcStatNames=@('rvcModel','rvcIndex','rvcIndexRate','rvcPitch','rvcReady')
 $script:statNames+=$script:rvcStatNames
 $script:statNames+=@('chatSource','callSource','auxSource','localAsr','asrModel','asrPauseMs','senseLanguage')
@@ -244,7 +244,7 @@ $script:pendingValue=$null
 $script:queuedPreferences=[ordered]@{}
 $script:feedbackUntil=[datetime]::MinValue
 $script:hasReport=$false
-$script:timeInputs=@($uiCallMinutes,$uiInviteMinutes,$uiAsrPauseMs,$uiSightActive,$uiSightIdle,$uiTopicQuiet,$uiTopicInterval,$uiTopicCooldown)
+$script:timeInputs=@($uiCallMinutes,$uiInviteMinutes,$uiAsrPauseMs,$uiSightActive,$uiSightIdle,$uiSightCameraEdge,$uiSightScreenEdge,$uiTopicQuiet,$uiTopicInterval,$uiTopicCooldown)
 $script:timeRanges=@{}
 $script:rvcPickers=@($uiRvcModel,$uiRvcIndex)
 $script:allCallPickers=@($uiCaptionModel,$uiAsrModel,$uiSenseLanguage)+$script:rvcPickers
@@ -371,6 +371,8 @@ function Set-Available {
     foreach($control in $script:preferences){$control.IsEnabled=$canEdit}
     $uiTopicsEnabled.IsEnabled=$canEdit
     $uiCallTiming.IsEnabled=$canEdit
+    $uiModelStreaming.IsEnabled=$canEdit -and $script:localAsrCall
+    $uiAudioStreaming.IsEnabled=$canEdit
     $uiMemoryTab.IsEnabled=$script:connected -and $script:hasReport
     $uiMemoryImport.IsEnabled=$canEdit
     $uiMemoryExport.IsEnabled=$canEdit
@@ -447,6 +449,8 @@ function Sync-Statistics {
         $uiQQVoiceCaption.IsChecked=$s.qqVoiceCaption -ne $false
         $uiTopicIdeas.IsChecked=[object]::Equals($s.topicIdeas,$true)
         $uiCallTiming.IsChecked=[object]::Equals($s.callTiming,$true)
+        $uiModelStreaming.IsChecked=[object]::Equals($s.modelStreaming,$true)
+        $uiAudioStreaming.IsChecked=$s.audioStreaming -ne $false
     }finally{$script:syncPreferenceSwitches=$false}
     $uiBrowse.IsChecked=if($null -eq $s.browsePreference){[bool]$s.browseEnabled}else{[bool]$s.browsePreference}
     $uiWebAuto.IsChecked=$s.webMode -eq 'auto'
@@ -837,7 +841,6 @@ function Set-CallChoices($menu){
             if($null -eq $range.min -or $null -eq $range.max){continue}
             $script:timeRanges[$key]=$range
             $help="$($range.min)–$($range.max)"
-            if($key -like 'sight*'){$help="$($uiSightScope.Text) $help 秒"}
             [Windows.Automation.AutomationProperties]::SetHelpText($box,$help)
         }
         Set-AsrChoices
@@ -1412,7 +1415,7 @@ function Receive-State($item) {
         elseif($script:pendingName -eq 'cameraMode'){Show-Feedback '镜头设置已保存，下次打开通话邀请时生效'}
         elseif($script:pendingName -eq 'autoRecord'){Show-Feedback '录制设置已保存，下次打开通话邀请时生效'}
         elseif($script:pendingName -in $script:rvcStatNames){Show-Feedback '变声设置已保存，下次新建通话时生效'}
-        elseif($script:pendingName -in @('callMinutes','inviteMinutes','callTiming','sightActive','sightIdle','topicsEnabled','topicIdeas','topicQuiet','topicInterval','topicCooldown','callSound','captionModel','asrModel','asrPauseMs','senseLanguage','ttsZh','ttsJa')){Show-Feedback '通话设置已保存，下次拨打时生效'}
+        elseif($script:pendingName -in @('callMinutes','inviteMinutes','callTiming','modelStreaming','audioStreaming','sightActive','sightIdle','sightCameraEdge','sightScreenEdge','topicsEnabled','topicIdeas','topicQuiet','topicInterval','topicCooldown','callSound','captionModel','asrModel','asrPauseMs','senseLanguage','ttsZh','ttsJa')){Show-Feedback '通话设置已保存，下次拨打时生效'}
         else{Show-Feedback '设置已保存，下一条消息生效'}
         $script:pendingName=''
         $script:pendingValue=$null
@@ -1790,11 +1793,13 @@ function Set-PreferenceSwitch($sender){
         'QQVoiceCaption' {'qqVoiceCaption'}
         'TopicIdeas' {'topicIdeas'}
         'CallTiming' {'callTiming'}
+        'ModelStreaming' {'modelStreaming'}
+        'AudioStreaming' {'audioStreaming'}
         default {return}
     }
     Send-Preference $name ([bool]$sender.IsChecked)
 }
-foreach($field in @($uiQQVoice,$uiQQVoiceCaption,$uiTopicIdeas,$uiCallTiming)){
+foreach($field in @($uiQQVoice,$uiQQVoiceCaption,$uiTopicIdeas,$uiCallTiming,$uiModelStreaming,$uiAudioStreaming)){
     $field.Add_Checked({param($sender,$e) Set-PreferenceSwitch $sender})
     $field.Add_Unchecked({param($sender,$e) Set-PreferenceSwitch $sender})
 }

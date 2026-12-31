@@ -106,7 +106,7 @@ async function pythonRuntime(uv,options,cache){
 }
 
 // Stage only the two pinned CUDA wheels as local URLs. Keep the checked-in
-// requirements unchanged. Offline installs never resolve a registry URL.
+// requirements unchanged. Local-only mode never resolves a registry URL.
 export async function pythonRequirements(text,packages,offline){
   const lines=text.trim().split(/\r?\n/);
   for(const [index,line] of lines.entries()){
@@ -266,7 +266,7 @@ export async function installTts(local,lang){
     if(paths[key]&&different)
       throw Error('已配置的 '+spec.name+' 目录不完整，未覆盖。请检查 local/config.json 的 '+key+'，或选 '+(int4?'I':'B')+' 重新连接。');
     if(int4&&sourceMode()==='offline'&&!existsSync(join(depot,'files',spec.sources[0][2]))&&!managed)
-      throw Error('离线包未包含 Breeze INT4，请按 M 切换到在线源后选 1，或选 2 安装随包的原版。');
+      throw Error('本机缺少 Breeze INT4 安装文件，请在安装菜单按 M 切换到在线源，再选 1。');
   }
   // Respect a pre-existing, possibly hand-tuned environment. In particular
   // never install into or run code from a configured third-party directory.

@@ -78,7 +78,7 @@ export function openSpeech({signal,accelerated=true,language='ja',voiceId=defaul
     // A valid streamed utterance can be almost 24 s long. Keep the fast
     // worker's 20 s stall limit, bounded by the normal Breeze hard deadline.
     if(item.onChunk&&fast)item.stall=setTimeout(expired,20000).unref();
-    limit=setTimeout(expired,breeze&&(!fast||item.onChunk)?55000:20000);limit.unref();
+    limit=setTimeout(expired,item.onChunk||(breeze&&!fast)?55000:20000);limit.unref();
     child.stdin.write(JSON.stringify({id:item.id,text:item.text,tone:item.tone,stream:item.onChunk?true:undefined})+'\n');
   }
   child.once('error',close);child.once('exit',close);
@@ -88,7 +88,8 @@ export function openSpeech({signal,accelerated=true,language='ja',voiceId=defaul
     let m;try{m=JSON.parse(line);}catch{return close();}
     if(!m||m.type==='fatal')return close();
     if(m.type==='ready'&&!warmed&&audio(m)){
-      streaming=breeze&&m.streaming===true;
+      // Any worker advertising this protocol must emit ordered 24 kHz mono PCM.
+      streaming=m.streaming===true;
       warmed=true;fast=m.accelerated===true;clearTimeout(limit);resolve(shape(m));pump();return;
     }
     const last=pending;

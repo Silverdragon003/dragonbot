@@ -65,7 +65,7 @@ registerHooks({resolve(specifier,context,next){
       }
       export function closeSubscriptions(){}`)};
   if(specifier.endsWith('subscription/text.mjs'))return {
-    shortCircuit:true,url:'data:text/javascript,export const subscriptionText=globalThis.testSubscription;export function createPhoneSession(){throw Error("unexpected phone")}export function describeFrame(){throw Error("unexpected frame")}'};
+    shortCircuit:true,url:'data:text/javascript,export const subscriptionText=globalThis.testSubscription;export function createPhoneSession(){throw Error("unexpected phone")}export function frameReader(){return ()=>{throw Error("unexpected frame")}}export function createVisionSession(){throw Error("unexpected vision")}'};
   if(specifier.startsWith('@tencent-connect/'))writeFileSync(join(root,process.pid+'.sdk'),'loaded');
   if(specifier==='@tencent-connect/qqbot-nodejs')return {
     shortCircuit:true,url:'data:text/javascript,export const QQBot=globalThis.testBot,MediaFileType={}'};

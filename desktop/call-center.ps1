@@ -182,6 +182,7 @@ function Sync-CallCenter([bool]$busy,[bool]$preview){
         # Reflect a changed call mode even before its worker sends the menu.
         if($uiCaptionSettings.IsEnabled -eq [bool]$localAsr){Set-CaptionChoices $null}
         $uiAsrSettings.Visibility=if($localAsr){'Visible'}else{'Collapsed'}
+        $uiModelStreamingRow.Visibility=$uiAsrSettings.Visibility
         $asrId=Get-EditorValue 'asrModel'
         $uiSenseLanguageRow.Visibility=if($localAsr -and $asrId -eq 'sensevoice'){'Visible'}else{'Collapsed'}
         $asr=$script:asrChoices[$asrId]

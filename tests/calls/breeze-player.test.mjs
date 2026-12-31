@@ -5,6 +5,12 @@ import {runInNewContext} from 'node:vm';
 
 const file=name=>readFileSync(new URL('../../web/call/'+name,import.meta.url),'utf8');
 const client=file('live-client.js');
+test('the answer page reports PCM capability without exposing companion streaming preferences',()=>{
+  const page=file('live.html');
+  assert.doesNotMatch(page+client,/modelStreaming|audioStreaming|模型流式回复|语音流式播放/);
+  assert.match(client,/request\.pcmPlayback=true/);
+  assert.match(page,/id="callTiming"/);
+});
 const handlers=client.slice(client.indexOf('function stopReply('),client.indexOf('async function pollLocal('));
 const decode=client.slice(client.indexOf('function bytes64('),client.indexOf('const aad='));
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
@@ -128,6 +134,98 @@ test('whole Breeze fades on interruption without a played ack, a suspended graph
   g.handle({type:'listening'},1);
   assert.ok(g.nodes[0].bus.off);
   assert.deepEqual(g.nodes[0].bus.ramp,[]);
+});
+
+test('a short local Irodori clause waits for its start ACK and stops on a broken model stream',async()=>{
+  const m={type:'speak',id:'early',end:1,sound:chunk(240)};
+  for(const accepted of [false,true]){
+    const {promise,resolve}=Promise.withResolvers(),f=phone({ack:promise});
+    f.env.localAsr=true;
+    f.handle(m,1);await tick();f.advance(.26);await tick();
+    assert.deepEqual(f.events,[['began','early']]);
+    resolve({accepted});await tick();
+    assert.deepEqual(f.events,[['began','early'],[accepted?'played':'skipped','early']]);
+  }
+  const f=phone();f.env.localAsr=true;
+  f.handle(m,1);await tick();f.handle({type:'error',kind:'voice'},1);
+  assert(f.nodes[0].stopped);
+});
+
+function japanesePhone(){
+  const f=phone(),rows=[];
+  f.env.liveLocal=false;f.env.localAsr=true;
+  f.env.subtitles.phrase=(...args)=>rows.push(args);
+  const clip={type:'speak',id:'head',end:10,sound:chunk(240),zh:'',captionPending:true};
+  const subtitle={type:'subtitle',id:clip.id,zh:'明天一起去看海吧。'};
+  return {...f,rows,clip,subtitle};
+}
+
+test('streamed local Japanese supports captions during playback and on a follow-up PCM clip',async()=>{
+  for(const during of [true,false]){
+    const f=japanesePhone();
+    const first={type:'pcm',id:'head',end:10,offset:0,chunks:[chunk(320)],done:true,captionPending:true};
+    f.handle(first,1);await tick();
+    assert.deepEqual(f.rows,[]);
+    if(during)f.handle(f.subtitle,1);
+    f.advance(.36);await tick();
+    assert.deepEqual(f.events,[['began','head'],['played','head']]);
+    f.handle({...first,id:'tail',captionPending:false,subtitle:f.subtitle},1);
+    f.handle(f.subtitle,1);
+    assert.deepEqual(f.rows,[['head',f.subtitle.zh]]);
+    assert.equal(f.env.playingId,'tail');
+  }
+});
+
+test('a local Japanese clip opens one Chinese caption only after playback starts',async()=>{
+  const f=japanesePhone();
+  f.handle(f.clip,1);
+  f.handle(f.subtitle,1); // Not yet decoded or played.
+  await tick();
+  assert.deepEqual(f.events,[['began','head']]);
+  f.handle({...f.subtitle,id:'other'},1);
+  f.handle({...f.subtitle,zh:' '},1);
+  assert.deepEqual(f.rows,[]);
+  f.handle(f.subtitle,1);
+  f.handle(f.subtitle,1);
+  assert.deepEqual(f.rows,[['head',f.subtitle.zh]]);
+  assert.equal(f.env.playingId,'head');
+  f.advance(.26);await tick();
+  assert.deepEqual(f.events,[['began','head'],['played','head']]);
+});
+
+test('late captions survive a normal playback end and arrive once on a subtitle or the next packet',async()=>{
+  for(const type of ['subtitle','idle','rendering','speak']){
+    const f=japanesePhone();
+    f.handle(f.clip,1);await tick();f.advance(.26);await tick();
+    assert.deepEqual(f.rows,[]);
+    const subtitle={id:f.clip.id,zh:f.subtitle.zh};
+    const tail={...f.clip,id:'tail',captionPending:false,subtitle};
+    f.handle(type==='subtitle'?f.subtitle:type==='speak'?tail:{type,subtitle},1);
+    f.handle(f.subtitle,1);await tick();
+    assert.deepEqual(f.rows,[['head',f.subtitle.zh]]);
+    if(type==='speak')assert.equal(f.env.playingId,'tail');
+  }
+});
+
+test('an interrupted, failed or replaced clip cannot append its caption to another turn',async()=>{
+  for(const type of ['listening','error','thinking','hangup','speak']){
+    const f=japanesePhone();
+    f.handle(f.clip,1);await tick();
+    if(type!=='listening'){f.advance(.26);await tick();}
+    if(type==='hangup')f.env.stopReply();
+    else if(type==='speak')f.handle({...f.clip,id:'next'},1);
+    else f.handle({type,kind:'voice'},1);
+    await tick();f.handle(f.subtitle,1);
+    assert.deepEqual(f.rows,[]);
+    if(type==='speak'){
+      f.handle({...f.subtitle,id:'next',zh:'好呀。'},1);
+      assert.deepEqual(f.rows,[['next','好呀。']]);
+    }
+  }
+  const live=phone(),updates=[];
+  live.env.subtitles.phrase=(...args)=>updates.push(args);
+  live.handle({type:'subtitle',id:'direct',zh:'新的翻译。'},1);
+  assert.deepEqual(updates,[['direct','新的翻译。',true]]);
 });
 
 test('whole Breeze discards stale playback and waits for began before reporting played',async()=>{

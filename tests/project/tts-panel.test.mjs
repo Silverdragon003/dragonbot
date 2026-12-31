@@ -24,6 +24,6 @@ if(mouse){
   const windows={skip:process.platform!=='win32'};
   test('WPF 标题栏与声线弹窗在不同窗口尺寸下正确接收鼠标事件',windows,()=>
     runPanel('voice-input.ps1',/native-hit-ok/));
-  test('WPF 导入优先选已安装的 INT4，切换 Breeze 版本保留风格、逐字稿和流式选项',windows,()=>
+  test('WPF 导入优先选已安装的 INT4，切换 Breeze 版本保留风格和逐字稿',windows,()=>
     runPanel('tts-panel.ps1',/tts-ui-ok/));
 }

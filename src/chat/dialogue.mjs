@@ -220,7 +220,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
       if(!pending)state('online');
       return result.reaction;
     },
-    async delegate({question,history,callContext,callTimeline,subscriptionPhone,alive,hybrid=false,language='ja',signal,frame,subscriptionView,screen=false,proactive=false,
+    async delegate({question,history,callContext,callTimeline,subscriptionPhone,onSpeechText,alive,hybrid=false,language='ja',signal,frame,subscriptionView,screen=false,proactive=false,
       previousTopic='',opener='',scene=false,unanswered=false,audioOnly=false,topicContext,topicIdeas=false}){
       const version=privacyVersion,connection=profileGeneration;
       const ok=()=>canCall()&&alive()&&!signal?.aborted&&version===privacyVersion&&connection===profileGeneration;
@@ -237,6 +237,9 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
         if(!ok()||!hybrid||question||!['ja','zh'].includes(language))return null;
         const visual=companion.localAsr&&safeCallText(subscriptionView)?subscriptionView:'';
         if(audioOnly===true?(frame||screen||scene||visual):!frame&&!visual)return null;
+        // An unconfirmed frame is still useful for "what was I holding?" but
+        // cannot justify interrupting someone about a supposed new event.
+        if(scene&&visual.startsWith('本轮未取得新画面'))return null;
         // The server supplies the same filtered snapshot used at pickup. A
         // quiet moment never initiates retrieval, tools, web lookups or writes.
         const safe=s=>typeof s==='string'&&!sensitive(s)&&!/data:(?:audio|image)\/|trycloudflare\.com/i.test(s);
@@ -292,6 +295,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
       ctx.web=!past&&!subscriptionView&&allowVoiceWeb()&&!frame?webPlan({...data},question,false):{reason:'off'};
       if(hybrid){
         Object.assign(ctx,{hybrid:true,language,signal,frame,screen:!!(frame||ctx.subscriptionView)&&screen,summary:data.digest?.text?.slice(-1000)});
+        if(local&&typeof onSpeechText==='function')ctx.onSpeechText=part=>ok()&&onSpeechText(part);
         if(snapshot){
           ctx.summary=snapshot.digest?.slice(-1000);
           ctx.callSummary=snapshot.callSummary;
@@ -640,6 +644,12 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
       if(existing)migrateCaption(companion,loaded,captionModels);
       else loaded.independentCaptions=true;
       Object.assign(loaded,replaceRemovedVoices(loaded,ttsVoices,undefined,voiceChanges));
+      // Migrate the old Chinese voice preference once. A new companion must
+      // never inherit another companion's setting from the shared library.
+      if(!acceptsCallOption('audioStreaming',loaded.audioStreaming)){
+        const id=callOptions(loaded,ttsVoices).ttsZh;
+        loaded.audioStreaming=!existing||ttsVoices.find(v=>v.id===id)?.breezeStreaming!==false;
+      }
       voiceChanges=undefined;
       loaded.digest=readDigest(loaded.digest,contextPolicy);
       loaded.callSummary=readCallSummary(loaded.callSummary);

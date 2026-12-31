@@ -125,7 +125,7 @@ def check_voices(stage, files, full):
     legacy = tuple(prefix+p for p in ('voxcpm/', 'models/voxcpm2/', 'cache/hf/hub/models--openbmb--voxcpm2/',
                                       'lib/v/', 'lib/vi/'))
     if any(f.casefold().startswith(legacy) for f in files):
-        raise ValueError('旧运行包包含 VoxCPM，请从离线安装目录重新构建')
+        raise ValueError('旧运行包包含 VoxCPM，请从干净的构建目录重新打包')
     for name in ENGINES.values():
         if any(prefix+name+'/.venv/Scripts/'+part not in files for part in ('python.exe', 'python312._pth')):
             raise ValueError('配音运行环境缺失 '+name)

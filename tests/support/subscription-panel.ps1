@@ -129,10 +129,44 @@ if($uiSubscriptionSightOptions.Visibility -ne 'Visible'){throw 'missing subscrip
 Assert-RvcControls 'Collapsed'
 if($uiAsrSettings.Visibility -ne 'Collapsed'){throw 'local speech recognition in realtime subscription'}
 $script:rvcRanges=@{}
-$script:timeRanges=@{sightActive=@{min=1;max=300;decimals=1};sightIdle=@{min=1;max=300;decimals=1};topicQuiet=@{min=1;max=300}}
+$script:timeRanges=@{
+    sightActive=@{min=1;max=300;decimals=1};sightIdle=@{min=1;max=300;decimals=1};topicQuiet=@{min=1;max=300}
+    sightCameraEdge=@{min=320;max=1728;unit='像素'};sightScreenEdge=@{min=320;max=1728;unit='像素'}
+}
 $script:stats.sightActive=2.5
 $script:stats.sightIdle=6
+$script:stats.sightCameraEdge=720
+$script:stats.sightScreenEdge=1728
 $script:stats.topicQuiet=6
+# Measure a narrow card with the focused range visible, without showing a window.
+foreach($field in $uiSightActive,$uiSightIdle,$uiSightCameraEdge,$uiSightScreenEdge){
+    if(!$uiSubscriptionSightOptions.IsAncestorOf($field)){throw 'sight control outside its section'}
+    $range=$script:timeRanges[$field.Tag]
+    $field.Text=[string](Get-EditorValue $field.Tag)
+    [Windows.Automation.AutomationProperties]::SetHelpText($field,"$($range.min)–$($range.max)")
+    [void]$field.ApplyTemplate()
+    $unit=if($range.unit){$range.unit}else{'秒'}
+    if($field.Template.FindName('Unit',$field).Text -ne $unit){throw "wrong unit on $($field.Name)"}
+    $field.Template.FindName('Range',$field).Visibility='Visible'
+}
+$uiSubscriptionSightOptions.Measure([Windows.Size]::new(460,[double]::PositiveInfinity))
+$uiSubscriptionSightOptions.Arrange([Windows.Rect]::new(0,0,460,$uiSubscriptionSightOptions.DesiredSize.Height))
+foreach($field in $uiSightCameraEdge,$uiSightScreenEdge){
+    if($field.Template.FindName('PART_ContentHost',$field).ActualWidth -lt 45){throw 'sight size clipped'}
+}
+$uiSightCameraEdge.Text='１７２８'
+Save-CallNumber $uiSightCameraEdge
+$uiSightScreenEdge.Text='320'
+Save-CallNumber $uiSightScreenEdge
+foreach($field in $uiSightCameraEdge,$uiSightScreenEdge){
+    foreach($bad in '319','1729','1080.5','720px',''){
+        $field.Text=$bad
+        Save-CallNumber $field
+        if($uiSightCameraEdge.Text -ne '1728' -or $uiSightScreenEdge.Text -ne '320'){throw 'sight size not restored'}
+    }
+}
+if($script:stats.sightCameraEdge -ne 1728 -or $script:stats.sightScreenEdge -ne 320 -or
+   $script:stats.sightActive -ne 2.5 -or $script:stats.sightIdle -ne 6){throw 'sight sizes and timing must save separately'}
 foreach($value in '2','2.3','１．５'){
     $uiSightActive.Text=$value
     Save-CallNumber $uiSightActive
