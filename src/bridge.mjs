@@ -20,6 +20,7 @@ import {rvcCatalog,rvcMenu} from './calls/rvc-settings.mjs';
 import {canConvert} from './calls/live-vc-worker.mjs';
 import {asrAvailable,qwenAsr} from './calls/local-asr.mjs';
 import {hasModel,modelAvailability} from './calls/live-speech.mjs';
+import {sharedSpeech} from './calls/speech-ipc.mjs';
 import {changedRoutes,modelFor} from './calls/tts-models.mjs';
 import {styleMenu} from './calls/voice-styles.mjs';
 import {callRanges,captionMenu} from './calls/call-options.mjs';
@@ -42,7 +43,7 @@ delete process.env.OPENAI_API_KEY;
 const recall=createRecall();
 let bot, endScan, configure, editMemory, localCall, localBili, disconnect, refreshRvc, active=false, memoryKey, testOnce=false, liveOnce=false;
 const sharedRoot=dataRoot();
-let folder=sharedRoot,pendingLogin,pendingChoices,confirmBinding=false,subscriptionCatalog;
+let folder=sharedRoot,pendingLogin,pendingChoices,confirmBinding=false,subscriptionCatalog,speech;
 let studio,native,phone,voiceLibrary,importVoice,reloadVoices,voiceChanges,voiceReplies,changeQQ,closing=false;
 const input=createInterface({input:process.stdin,terminal:false});
 const fatal=()=>{emit('failed');setTimeout(()=>process.exit(1),200);};
@@ -137,6 +138,7 @@ function startProfile(login){
     engines:{models:modelAvailability(),ja:hasModel('ja'),zh:hasModel('zh'),
       asr:asrAvailable(),qwenAsr:asrAvailable(undefined,qwenAsr)}});
   voiceReplies=createVoiceReplies({upload:(target,clip)=>uploadQQVoice(bot,target,clip),
+    speech:speech?options=>speech({...options,call:false}):undefined,
     onPhase:phase=>emit('qqSpeech',{phase})});
   const dialogue=createDialogue({bili,voiceReplies,rvc,canConvert,captionModels,contextPolicy:contextPolicy(companion,subscriptionCatalog),ttsVoices:ttsOptions,voiceChanges,
     onNativeMenu:menu=>emit('nativeMenu',menu),
@@ -146,7 +148,7 @@ function startProfile(login){
       localAsr:companion.localAsr,localService:companion.callSource,
       describe:frameReader(forCall((payload,options)=>request(key,payload,options))),
       delegate:forCall(hooks.delegate),translate:companion.localAsr?undefined:forCall(hooks.translate),
-      phoneRoute:()=>phone.route(),prewarm:true,residentSpeech:voiceReplies,
+      phoneRoute:()=>phone.route(),prewarm:true,speech,residentSpeech:voiceReplies,
       companionName:companion.name,avatar:()=>loadAvatar(undefined,companion.avatar),
       ...(!companion.legacy?{artwork:()=>null}:{}),
       onStatus:(phase,url,local,expiresAt)=>{
@@ -347,6 +349,7 @@ input.on('line',async line=>{
     voiceLibrary=openReferenceLibrary(sharedRoot,transcripts,voicePaths);
     voiceChanges=config.voiceChanges;
     installReferenceLibrary(voiceLibrary);
+    if(config.speechSession)speech=sharedSpeech(config.speechSession,()=>emit('speechHost'));
     confirmBinding=config.confirmBinding===true;
     if(config.openaiKey!==undefined)key=config.openaiKey;
     const sources=[companion.chatSource,companion.callSource,companion.auxSource];

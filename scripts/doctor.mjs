@@ -46,6 +46,7 @@ for (const name of ['desktop/shortcuts.ps1', 'desktop/panel.ps1', 'desktop/panel
                     'desktop/native-voice.ps1', 'src/calls/native-preview.mjs', 'src/calls/native-studio.mjs', 'src/calls/native-voice.mjs',
                     'scripts/update.ps1', 'scripts/update.mjs', 'scripts/update/archive.mjs', 'scripts/update/git.mjs', 'scripts/update/github.mjs',
                     'src/bridge.mjs', 'src/desktop-import.mjs', 'src/memory/import.mjs', 'src/calls/voice-import.mjs',
+                    'src/speech-host.mjs', 'src/calls/speech-ipc.mjs', 'src/calls/speech-pool.mjs',
                     'src/calls/voice-styles.mjs', 'voice/style-presets.json',
                     'src/memory/editor.mjs', 'src/memory/export.mjs', 'web/call/live.html',
                     'web/studio/preview.html', 'web/studio/preview.css', 'web/studio/preview.js',

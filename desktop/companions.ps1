@@ -8,6 +8,38 @@ $script:bookFault=$false
 $script:profileDirty=$false
 $script:replaying=$false
 $script:profilePanel=''
+# One private speech session per running panel. Keep the key off disk, out
+# of process arguments, and separate from every account and memory key.
+$script:speechSession=& {
+    $bytes=[byte[]]::new(32)
+    $rng=[Security.Cryptography.RandomNumberGenerator]::Create()
+    try{
+        $rng.GetBytes($bytes)
+        [BitConverter]::ToString($bytes).Replace('-','').ToLowerInvariant()
+    }finally{$rng.Dispose()}
+}
+$script:speechHost=$null
+
+function Stop-SpeechHost {
+    $proc=$script:speechHost
+    $script:speechHost=$null
+    if(!$proc){return}
+    try{
+        $proc.StandardInput.Close()
+        if(!$proc.WaitForExit(1600)){$proc.Kill()}
+    }catch{}finally{$proc.Dispose()}
+}
+function Start-SpeechHost {
+    if($script:quitting -or ($script:speechHost -and !$script:speechHost.HasExited)){return}
+    Stop-SpeechHost
+    try{
+        $exe=Find-Runtime
+        if(!$exe){return}
+        $script:speechHost=New-BridgeProcess $exe -SpeechOnly
+        $script:speechHost.StandardInput.WriteLine($script:speechSession)
+        $script:speechHost.StandardInput.Flush()
+    }catch{Stop-SpeechHost}
+}
 
 function New-CompanionRecord([string]$id,[string]$name){
     return [pscustomobject]@{
@@ -314,6 +346,7 @@ function Start-CompanionWorker($entry,[bool]$fresh=$false,[bool]$allowScan=$fals
         $legacy=$entry.id -ceq 'astra'
         $config=@{
             login=$account;memoryKey=$memoryKey;confirmBinding=$true;scan=$slot.scanning
+            speechSession=$script:speechSession
             testOnce=($legacy -and $script:testOnce);liveOnce=($legacy -and $script:liveOnce)
             profile=(Get-CompanionPublicSettings $entry);openaiKey=[string]$token
             customKey=$(if('custom' -in $sources){[string]$entry.customKey}else{''})
@@ -483,6 +516,7 @@ function Receive-CompanionEvent($slot,$item){
     # Cache only the display state necessary to reattach the panel. A memory
     # result, a credential or a one-time studio URL is never replayed.
     switch($type){
+        'speechHost' {Start-SpeechHost;return}
         'binding' {Accept-CompanionBinding $slot $item.login;return}
         'vault' {
             try{

@@ -64,7 +64,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
     // Do not speak with another voice if a pinned WAV is no longer installed.
     const qqVoiceId=choice==='@call'?callOptions(data,ttsVoices)[key]:
       acceptsCallOption(key,choice,ttsVoices)?choice:'';
-    return {qqTtsJa,qqTtsZh,qqVoiceLanguage,qqVoiceId};
+    return {qqTtsJa,qqTtsZh,qqVoiceLanguage,qqVoiceId,qqVoiceResident:data?.qqVoiceResident!==false};
   }
   const voiceReady=({qqVoiceId,qqVoiceLanguage}=qqVoices())=>
     !!qqVoiceId&&!!voiceReplies?.supports(qqVoiceId,qqVoiceLanguage);
@@ -72,7 +72,8 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
   const withCaption=()=>data?.qqVoiceCaption!==false;
   function syncSpeaker(){
     const prefs=qqVoices();
-    voiceReplies?.select(canChat()&&qqVoiceOn()&&voiceReady(prefs)?prefs.qqVoiceId:null,prefs.qqVoiceLanguage);
+    voiceReplies?.select(canChat()&&qqVoiceOn()&&voiceReady(prefs)?prefs.qqVoiceId:null,
+      prefs.qqVoiceLanguage,prefs.qqVoiceResident);
   }
   function refreshVoices(removed,routes=[]){
     voiceReplies?.refresh?.(routes);
@@ -598,7 +599,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
     if(pending||busy)return 'busy';
     const next={...data};
     const toggle=value===true?'开':value===false?'关':null;
-    if(['qqVoice','qqVoiceCaption','qqVoiceLanguage','qqTtsJa','qqTtsZh'].includes(name)){
+    if(['qqVoice','qqVoiceResident','qqVoiceCaption','qqVoiceLanguage','qqTtsJa','qqTtsZh'].includes(name)){
       const result=updateVoice(name,value);
       if(result==='ok')state('preferences');
       return result;
