@@ -332,7 +332,7 @@ function Update-QQControls([bool]$canEdit) {
     $scanning=$script:slots[$script:activeId].scanning
     $uiQQChatOptions.IsEnabled=$online
     $uiQQVoiceCard.IsEnabled=$online
-    $uiPrivacyBadge.Text=if($online){'仅本人私聊'}else{'记忆本机加密'}
+    $uiPrivacyBadge.Text=if($online){'私聊限本人'}else{'记忆本机加密'}
     $uiCancelBinding.Visibility=if($scanning){'Visible'}else{'Collapsed'}
     $uiRebind.Visibility=if($bound -and $script:connected){'Visible'}else{'Collapsed'}
     $uiRebind.IsEnabled=$canEdit -and !$script:pendingUpdate
