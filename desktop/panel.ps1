@@ -184,7 +184,7 @@ $script:statNames+=@('qqState','chatModel','callAvailable','callMinutes','invite
 $script:rvcStatNames=@('rvcModel','rvcIndex','rvcIndexRate','rvcPitch','rvcReady')
 $script:statNames+=$script:rvcStatNames
 $script:statNames+=@('chatSource','callSource','auxSource','localAsr','asrModel','asrPauseMs','senseLanguage')
-$script:statNames+=@('qqVoice','qqVoiceReady','qqVoiceCaption','qqVoiceIssue','qqVoicePhase','qqVoiceLanguage','qqVoiceId','qqTtsJa','qqTtsZh')
+$script:statNames+=@('qqVoice','qqVoiceReady','qqVoiceCaption','qqVoiceIssue','qqVoiceSource','qqVoicePhase','qqVoiceLanguage','qqVoiceId','qqTtsJa','qqTtsZh')
 # Keep the usual Windows caption behavior while drawing the header into the title bar.
 function Initialize-PanelChrome {
     $script:chrome=[Windows.Shell.WindowChrome]::new()

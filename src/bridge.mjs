@@ -91,7 +91,7 @@ async function bind(){
   },{displayQrCodeToConsole:false});
 }
 function startProfile(login){
-  let scope,calls,uploadQQVoice;
+  let scope,calls,qqVoice;
   const exa=createExa();
   const bili=createBili({
     exa,model:job=>biliModel(key,job),
@@ -136,7 +136,7 @@ function startProfile(login){
   emit('callMenu',{ranges:callRanges,...styleMenu(menu,modelFor,voicePaths.breezeEmotion),captionModels:captionModels.map(({id,name,hint})=>({id,name,hint})),rvc:rvcMenu(rvc),
     engines:{models:modelAvailability(),ja:hasModel('ja'),zh:hasModel('zh'),
       asr:asrAvailable(),qwenAsr:asrAvailable(undefined,qwenAsr)}});
-  voiceReplies=createVoiceReplies({upload:(target,clip)=>uploadQQVoice(bot,target,clip),
+  voiceReplies=createVoiceReplies({upload:(target,clip)=>qqVoice.uploadQQVoice(bot,target,clip),
     onPhase:phase=>emit('qqSpeech',{phase})});
   const dialogue=createDialogue({bili,voiceReplies,rvc,canConvert,captionModels,contextPolicy:contextPolicy(companion,subscriptionCatalog),ttsVoices:ttsOptions,voiceChanges,
     onNativeMenu:menu=>emit('nativeMenu',menu),
@@ -168,6 +168,7 @@ function startProfile(login){
       return openVault(folder,memoryKey,scope.app,scope.owner);
     },
     readImages:items=>readPictures(items,{token:()=>bot.api.getToken()}),
+    readVoice:(item,options)=>qqVoice.readVoiceAudio(item,{...options,token:()=>bot.api.getToken()}),
     ask:(hist,txt,context)=>answer(key,hist,txt,context),
     count:(hist,txt,context)=>countInput(key,hist,txt,context),
     summarize:(prior,turns)=>summarize(key,prior,turns),
@@ -216,7 +217,7 @@ function startProfile(login){
     try{
       const [{QQBot},voice]=await Promise.all([import('@tencent-connect/qqbot-nodejs'),import('./chat/qq-voice.mjs')]);
       if(!current())return;
-      uploadQQVoice=voice.uploadQQVoice;
+      qqVoice=voice;
       bot=new QQBot({appId:String(login.appId),appSecret:login.appSecret,markdownSupport:false});
       let online=false;
       const ready=()=>{if(current()){online=true;connected();}};
