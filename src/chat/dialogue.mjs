@@ -46,7 +46,7 @@ export function createDialogue({owner,setOwner,send,discovery,scheduler,openRece
   const seen=new Set();
   const pin=owner?'':String(randomInt(10000000,100000000));
   const memory=createContext({count,summarize,policy:contextPolicy,now});
-  const editor=createMemoryEditor(contextPolicy);
+  const editor=createMemoryEditor(contextPolicy,now);
   // Calls and the editor belong to the local profile. QQ is a separate
   // transport: a gateway reconnect must not invalidate an active call.
   let privacyVersion=0,callQuestion=null,inviteDelivery,cancelledThrough=0;
@@ -364,13 +364,22 @@ export function createDialogue({owner,setOwner,send,discovery,scheduler,openRece
     return voice?.stop('ended',discard);
   }
   // Local launches never send a QQ invitation.
-  async function localCall(action){
-    if(action==='end'){stopCall();return;}
+  // A paired device may cancel only the specific invitation it created.
+  // Keep this capability off the wire to the call client and out of the vault.
+  const remoteInvites=new WeakMap();
+  async function localCall(action,deviceTicket){
+    if(deviceTicket!==undefined&&(typeof deviceTicket!=='string'||!deviceTicket||!['new','end'].includes(action)))return false;
+    if(action==='end'){
+      if(deviceTicket!==undefined&&remoteInvites.get(voice?.inviteSignal)!==deviceTicket)return false;
+      stopCall();return true;
+    }
     const wake=action==='desktop-wake',pet=action==='desktop-pet';
     const desktop=wake||pet||action==='desktop-voice'||action==='desktop-video';
     if((!desktop&&action!=='new')||!canCall()||!voice||voice.busy)return false;
     try{
-      await voice.invite(desktop?{desktop:true,video:action==='desktop-video',...(wake?{wake:true}:{}),...(pet?{pet:true}:{})}:undefined);
+      const opening=voice.invite(desktop?{desktop:true,video:action==='desktop-video',...(wake?{wake:true}:{}),...(pet?{pet:true}:{})}:undefined);
+      if(deviceTicket!==undefined&&voice.inviteSignal)remoteInvites.set(voice.inviteSignal,deviceTicket);
+      await opening;
       return true;
     }catch{return false;}
   }
@@ -560,7 +569,7 @@ export function createDialogue({owner,setOwner,send,discovery,scheduler,openRece
         storage.save(next);
       }catch{return 'storage';}
       data=next;lastHits=0;privacyVersion++;
-      if(!change.notes||change.turns||change.digest||change.callSummary){
+      if(!change.followUps&&(!change.notes||change.turns||change.digest||change.callSummary)){
         if(change.turns)session=change.turns.slice();
         callQuestion=null;lastLinks=[];publishSources([]);
         memory.reset();

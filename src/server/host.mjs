@@ -180,7 +180,7 @@ export async function startHost(options){
       const {phase,run,attempts,issue,stats,offline,call}=service.status(id);
       return {id,name,enabled,qqBound,qqPaused,phase,run,attempts,issue,offline,qq:stats.qqState,call:call.phase};
     })});
-    const api={service,profiles,events,root,localRoot,kind,env,protection,offline,status,
+    const api={service,profiles,events,root,localRoot,kind,env,protection,offline,status,plugins:options.plugins,
       draining:()=>draining||lost,closed:closed.promise,stop};
     extension=await options.extend?.(api);
     check();

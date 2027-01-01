@@ -11,7 +11,7 @@ const hex=()=>randomBytes(32).toString('hex');
 const record=root=>join(root,'.dragonbot-control');
 const tag=(key,...parts)=>createHmac('sha256',key).update(JSON.stringify(parts)).digest();
 const valid=(hash,code)=>typeof code==='string'&&/^[a-f0-9]{64}$/.test(code)&&timingSafeEqual(hash,Buffer.from(code,'hex'));
-const issue=e=>/^[a-zA-Z][a-zA-Z0-9-]{0,50}$/.test(e?.code)?e.code:'failed';
+const issue=e=>typeof e?.code==='string'&&/^[a-zA-Z][a-zA-Z0-9-]{0,50}$/.test(e.code)?e.code:'failed';
 function publish({root,protection},name,key){
   const path=record(root),file=path+'.'+name;
   const old=lstatSync(path,{throwIfNoEntry:false});

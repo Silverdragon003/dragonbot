@@ -56,6 +56,21 @@ test('preview never creates or upgrades files and cannot launch or return creden
   assert.deepEqual(readdirSync(root),['qq.dpapi']);
 });
 
+test('Web model changes select an actual call route, keeping failed edits out of the book',t=>{
+  const {open}=fixture(t),book=open();
+  const get=()=>book.get('astra');
+  const save=patch=>book.save('astra',patch,get().revision);
+  const prior=get().revision;
+  assert.throws(()=>save({apiVoiceModel:'gpt-live-unavailable'}),{code:'invalid'});
+  assert.throws(()=>save({apiVoiceModel:'gpt-6-luna',localAsr:false}),{code:'invalid'});
+  assert.equal(get().revision,prior);
+  assert.equal(save({apiVoiceModel:'gpt-6-luna'}).localAsr,true);
+  assert.equal(book.worker('astra',{offline:true}).profile.voiceModel,'gpt-6-luna');
+  assert.equal(save({apiVoiceModel:'gpt-live-1.2'}).localAsr,false);
+  assert.equal(save({callSource:'subscription',subscriptionVoiceModel:'@default'}).localAsr,true);
+  assert.equal(save({subscriptionVoiceModel:'@live'}).localAsr,false);
+});
+
 test('fresh profiles use stable Windows IDs, isolated memory and route-specific credentials',t=>{
   const {open,book,read}=fixture(t,{env:{OPENAI_API_KEY:'env-open',DEEPSEEK_API_KEY:'env-deep'}});
   const p=open(),[astra,whale]=p.list();

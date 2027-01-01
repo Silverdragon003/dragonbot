@@ -5,6 +5,7 @@ import {compact,valid,looksSecret} from './guards.mjs';
 import {noteKey,restorable,savedTurns} from './memory.mjs';
 import {validSummary} from './context.mjs';
 import {readCallSummary} from './call-review.mjs';
+import {restoreFollowUps,topicFingerprint} from './follow-ups.mjs';
 import {hasCallLink} from '../calls/live.mjs';
 
 const pageSize=6;
@@ -18,6 +19,7 @@ const invalid={result:'invalid'};
 function rowsFor(data,section){
   if(section==='notes')return data.notes.map(({text,pinned},i)=>({id:String(i+1),text,pinned:pinned===true})).reverse();
   if(section==='turns')return data.turns.map(({user,assistant},i)=>({id:String(i+1),user,assistant})).reverse();
+  if(section==='followUps')return data.followUps.map(({id,topic,at})=>({id:String(id),text:topic,at}));
   const rows=[];
   if(data.digest){
     const {text,turns,passes}=data.digest;
@@ -31,8 +33,28 @@ function rowsFor(data,section){
   return rows;
 }
 
-function update(data,req,row,policy){
+function updateFollowUp(data,req,row,ms){
+  const adding=!row,id=adding?data.followSeq+1:Number(row.id);
+  if(!Number.isSafeInteger(id)||id<=0)return invalid;
+  const followUps=data.followUps.filter(f=>f.id!==id);
+  if(!['complete','delete'].includes(req.action)){
+    // Apply the same expiry, privacy and timestamp checks as restored QQ
+    // follow-ups. Manual edits never enable proactive messaging by themselves.
+    const candidate={followUps:[{id,topic:body(req.text),at:req.at,createdAt:ms}]};
+    restoreFollowUps(candidate,ms);
+    const item=candidate.followUps[0];
+    if(!item)return invalid;
+    const key=topicFingerprint(item.topic);
+    if(followUps.some(f=>topicFingerprint(f.topic)===key))return {result:'duplicate'};
+    followUps.push(item);
+    followUps.sort((a,b)=>a.at-b.at||a.id-b.id);
+  }
+  return {followUps,followSeq:adding?id:data.followSeq};
+}
+
+function update(data,req,row,policy,ms){
   const {section,action,pinned}=req,remove=action==='delete';
+  if(section==='followUps')return updateFollowUp(data,req,row,ms);
   const index=Number(row?.id)-1;
   if(section==='notes'){
     const notes=data.notes.slice();
@@ -72,27 +94,38 @@ function update(data,req,row,policy){
   return text&&text.length<=2000&&!looksSecret(text)&&restorable({user:'主动消息',assistant:text})?{previous:text}:invalid;
 }
 
-export function createMemoryEditor(policy){
+export function createMemoryEditor(policy,now=Date.now){
   const instance=randomBytes(16);
   return function edit(data,req,generation,commit){
     if(req.kind==='memory'&&req.type==='export')return exportMemory(data,req,policy,instance,generation);
     if(req.kind==='memory'&&req.type==='import')return importMemory(data,req,policy,instance,generation,commit);
     const {action,section,page=1,query=''}=req;
-    if(!['notes','turns','summaries'].includes(section)||!['list','save','add','delete'].includes(action)||
+    const follow=section==='followUps';
+    if(!(follow||['notes','turns','summaries'].includes(section))||
+       !(follow&&action==='complete'||['list','save','add','delete'].includes(action))||
        !Number.isSafeInteger(page)||page<1||!clean(query)||query.length>100)return invalid;
-    const revision=rows=>createHash('sha256').update(instance).update(JSON.stringify([generation,section,rows])).digest('hex');
+    const ms=follow?now():0;
+    if(follow){
+      data={...data};
+      restoreFollowUps(data,ms); // Never prune or mutate the live vault on read.
+    }
+    const revision=rows=>createHash('sha256').update(instance)
+      .update(JSON.stringify([generation,section,rows,...(follow?[data.followSeq]:[])])).digest('hex');
     let rows=rowsFor(data,section),stamp=revision(rows),focus='';
     if(action!=='list'){
       if(req.revision!==stamp)return {result:'conflict'};
       const adding=action==='add';
       const row=adding?null:rows.find(r=>r.id===req.id);
-      if(adding?section!=='notes'||req.id:!row)return invalid;
-      const change=update(data,req,row,policy);
+      if(adding){
+        if(!follow&&section!=='notes'||req.id)return invalid;
+      }else if(!row)return invalid;
+      const change=update(data,req,row,policy,ms);
       if(change.result)return change;
       const failure=commit(change);
       if(failure)return {result:failure};
-      rows=rowsFor({...data,...change},section);stamp=revision(rows);
-      if(action!=='delete')focus=adding?rows[0].id:row.id;
+      data={...data,...change};
+      rows=rowsFor(data,section);stamp=revision(rows);
+      if(!['delete','complete'].includes(action))focus=adding?(follow?String(change.followSeq):rows[0].id):row.id;
     }
     const needle=fold(query.trim());
     const matches=needle?rows.filter(r=>r.text?fold(r.text).includes(needle):

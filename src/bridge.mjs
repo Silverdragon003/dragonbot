@@ -41,7 +41,7 @@ import {dataRoot,managedRoot} from './paths.mjs';
 // workers speak v1. WPF keeps its original wire format.
 const emit=(type,extra={})=>process.stdout.write(JSON.stringify({type,...extra,...(managedRoot?{v:1}:{})})+'\n');
 let key=managedRoot?undefined:process.env.OPENAI_API_KEY;
-let offlineOnly=false,activity,inflight=0;
+let offlineOnly=false,activity,inflight=0,openingOwner;
 delete process.env.OPENAI_API_KEY;
 const recall=createRecall();
 let registerBili,scheduler;
@@ -158,11 +158,12 @@ function startProfile(login){
       ...(!companion.legacy?{artwork:()=>null}:{}),
       onStatus:(phase,url,local,expiresAt)=>{
       if(phase==='opening')native?.cancel();
+      const caller=phase==='opening'&&openingOwner?{callRun:openingOwner}:{};
       // Only the panel's private pipe receives the loopback capability.
-      if(local?.desktop)emit('liveStatus',{phase,desktop:true,video:local.video,...(local.wake?{wake:true}:{}),...(local.pet?{pet:true}:{}),
+      if(local?.desktop)emit('liveStatus',{phase,...caller,desktop:true,video:local.video,...(local.wake?{wake:true}:{}),...(local.pet?{pet:true}:{}),
         ...(local.portUnavailable?{portUnavailable:true}:{}),...(url?{localUrl:url,expiresAt}:{})});
-      else emit('liveStatus',{phase,...(local?.fixed?{fixed:true,phoneIssue:local.phoneIssue}:{}),
-        ...(url?{matrix:matrixOf(url),expiresAt}:{})});
+      else emit('liveStatus',{phase,...caller,...(local?.fixed?{fixed:true,phoneIssue:local.phoneIssue}:{}),
+        ...(url?{matrix:matrixOf(url),expiresAt,...(managedRoot?{phoneUrl:url}:{})}:{})});
     }}),
     setOwner:id=>{login.userOpenid=id;emit('vault',{login});},
     send:(target,txt,seq)=>sendQQ(bot,target,txt,seq),
@@ -283,7 +284,7 @@ async function processLine(line){
         }
         return respond(reason);
       }
-      if(offlineOnly&&!['memory','preference','refreshVoices','refreshRvc'].includes(item.type))
+      if(offlineOnly&&!['memory','preference','refreshVoices','refreshRvc','import','export'].includes(item.type))
         return respond('unavailable');
       if(offlineOnly&&item.type==='memory'&&item.kind)return respond('unavailable');
     }
@@ -371,8 +372,15 @@ async function processLine(line){
       respond('ok');return;
     }
     if(item?.type==='call'&&['new','end','desktop-voice','desktop-video','desktop-wake','desktop-pet'].includes(item.action)){
-      const accepted=await localCall?.(item.action);
-      respond(accepted||item.action==='end'?'ok':'unavailable');
+      // invite() reports 'opening' synchronously before its first await.
+      // A later QQ invite can never inherit a remote client's grant.
+      let launch;
+      try{
+        if(managedRoot&&typeof item.owner==='string'&&/^[a-f0-9-]{36}$/.test(item.owner))openingOwner=item.owner;
+        launch=localCall?.(item.action,openingOwner);
+      }finally{openingOwner=undefined;}
+      const accepted=await launch;
+      respond(accepted||item.action==='end'&&accepted!==false?'ok':'unavailable');
       if(!accepted&&item.action==='new')emit('inviteDeclined');
       if(!accepted&&item.action.startsWith('desktop-'))emit('desktopDeclined',
         item.action==='desktop-wake'?{wake:true}:item.action==='desktop-pet'?{pet:true}:{});

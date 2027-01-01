@@ -79,7 +79,7 @@ test('a repeatedly crashing worker is paused, late packets never change the new 
   streams[0].observe({type:'liveStatus',phase:'active',localUrl:'late'});
   assert.deepEqual(service.status(first).call,{phase:'idle'});
   assert.equal(service.status(first).attempts,0);
-  streams[3].observe({type:'liveStatus',phase:'waiting',localUrl:'current',matrix:['111']});
+  streams[3].observe({type:'liveStatus',phase:'ready',localUrl:'current',matrix:['111']});
   assert.equal(service.menus(first).connection.localUrl,'current');
   assert.doesNotMatch(JSON.stringify(service.status(first)),/current|matrix/);
 });

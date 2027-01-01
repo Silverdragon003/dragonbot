@@ -1,0 +1,77 @@
+.voice-editor {
+  container-type:inline-size;
+  min-inline-size:0;
+  border:0;
+  margin:0;
+  padding:0;
+}
+.voice-editor .voice-toolbar {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto auto;
+  gap:.6rem;
+  align-items:center;
+}
+.voice-editor input[hidden] {display:none}
+.voice-editor :is(select, label, .btn-row) {min-width:0}
+.voice-editor :is(.btn-row,.spread) {flex-wrap:wrap;gap:.5rem}
+.voice-editor .spread > :is(p,.hint) {flex:1 1 13rem}
+.voice-editor audio {width:100%;display:block;height:2.6rem}
+.voice-editor .voice-file {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  align-items:center;
+  gap:.65rem;
+  border-radius:1rem;
+  padding:1rem;
+  background:var(--soft);
+  overflow-wrap:anywhere;
+}
+.voice-editor .voice-file :is(p,audio) {grid-column:1 / -1}
+.voice-editor .voice-original {justify-self:start;align-self:flex-start}
+.voice-editor .voice-style {
+  border:1px solid var(--line);
+  border-radius:.85rem;
+  color:var(--text);
+  padding:0 1rem;
+}
+.voice-editor .voice-style summary {
+  padding:.85rem 0;
+  font-weight:600;
+  cursor:pointer;
+}
+.voice-editor .voice-style summary::marker {color:var(--accent)}
+.voice-editor .voice-style summary span {
+  display:inline-block;
+  background:var(--soft);
+  color:var(--accent);
+  font-size:.8rem;
+  font-weight:500;
+  padding:.1rem .5rem;
+  border-radius:1rem;
+  margin-inline-start:.35rem;
+}
+.voice-editor .voice-style > .stack {padding:.25rem 0 1rem}
+.voice-editor label.voice-tone {
+  display:grid;
+  grid-template-columns:2.5em minmax(0,1fr);
+  align-items:center;
+  gap:.4rem;
+}
+.voice-editor .voice-footer:not(:empty) {
+  display:grid;
+  gap:.65rem;
+  padding-top:1rem;
+  border-top:1px solid var(--line);
+}
+.voice-editor .voice-footer [role=status] {
+  display:flex;
+  gap:.5rem;
+  align-items:center;
+  color:var(--accent);
+}
+@container (max-width: 28rem) {
+  .voice-editor .voice-file,.voice-editor .field-grid {grid-template-columns:minmax(0,1fr)}
+  .voice-editor .voice-toolbar {grid-template-columns:minmax(0,1fr) auto}
+  .voice-editor .voice-toolbar select {grid-column:1 / -1}
+  .voice-editor .voice-footer .btn-row {margin-inline-start:auto}
+}

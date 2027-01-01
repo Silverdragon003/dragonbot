@@ -356,10 +356,16 @@ export function openProfiles({root,localRoot,env=process.env,create=false,protec
     const next={...row,...patch};
     if(typeof next.name!=='string'||typeof next.greeting!=='string')fail('invalid');
     next.name=next.name.trim();next.greeting=next.greeting.trim();
-    if(patch.callSource&&patch.localAsr===undefined){
+    // A changed Live route must match the voice model used by the call
+    // service. Other saves keep unknown legacy settings untouched.
+    if(patch.apiVoiceModel!==undefined&&/^gpt-live/i.test(next.apiVoiceModel)&&next.apiVoiceModel!=='gpt-live-1.2')fail('invalid');
+    if((patch.callSource||patch.apiVoiceModel!==undefined&&next.callSource==='api'||
+        patch.subscriptionVoiceModel!==undefined&&next.callSource==='subscription')&&patch.localAsr===undefined){
       next.localAsr=next.callSource==='subscription'?next.subscriptionVoiceModel!=='@live':
         next.callSource!=='api'||!/^gpt-live/i.test(next.apiVoiceModel);
     }
+    if(next.callSource==='api'&&(patch.apiVoiceModel!==undefined||patch.callSource||patch.localAsr!==undefined)&&
+        !next.localAsr&&next.apiVoiceModel!=='gpt-live-1.2')fail('invalid');
     if(state.ids.some(k=>k!==row.id&&state.lookup(k).name.trim().toLowerCase()===next.name.toLowerCase()))fail('conflict');
     try{
       validate(next,base);
@@ -424,6 +430,13 @@ export function openProfiles({root,localRoot,env=process.env,create=false,protec
     get:id=>snapshot().visible(id),
     list:()=>{const state=snapshot();return state.ids.map(state.visible);},
     checkBinding:(id,appId)=>snapshot().checkBinding(id,appId),
+    isBoundTo:(id,appId)=>{
+      writable();
+      const state=snapshot();
+      state.lookup(id);
+      const login=state.logins.get(id);
+      return !!login?.userOpenid&&login.appId===appId;
+    },
     credentialsFor:(id,type)=>{writable();return snapshot().credentialFor(id,type);}};
   return Object.freeze(Object.fromEntries(Object.entries(api).map(([key,fn])=>[key,errorBoundary(fn)])));
 }

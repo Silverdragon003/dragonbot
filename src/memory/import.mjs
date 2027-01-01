@@ -26,7 +26,7 @@ function readFile(file){
   const bytes=readSelected(file,['.json','.txt','.md'],maxBytes);
   let raw;
   try{raw=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{check(false);}
-  if(extname(file).toLowerCase()!=='.json'){
+  if((typeof file==='string'?extname(file):file.extension).toLowerCase()!=='.json'){
     const notes=[],lines=[];
     for(const [index,line] of raw.split(/\r\n?|\n/).entries()){
       const text=line.trim().replace(/^[-*•]\s+/,'');

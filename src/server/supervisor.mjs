@@ -5,7 +5,7 @@ import {fault,launchBridge,launchSpeech} from './worker.mjs';
 
 // Allowlist scalar counters and preferences. Never turn worker stdout into
 // a general event feed (it also carries credentials, invite links and a PIN).
-const names=new Set([...Object.keys(defaults),...'qqState calls tokens handled bubbles searches exaCalls webCalls searchEngine webMode multiReply notes retrieval hits turns proactive waiting pushed pushLimit browsePreference browseEnabled browsed browseLimit biliEnabled biliSharing biliReplies biliComments biliCount chatSource callSource auxSource localAsr chatModel callAvailable callMode cameraMode autoRecord rvcModel rvcIndex rvcIndexRate rvcPitch rvcReady qqTtsJa qqTtsZh qqVoiceLanguage qqVoiceId qqVoiceResident qqVoice qqVoiceCaption qqVoiceReady qqVoiceIssue qqVoiceSource qqVoicePhase voiceChoice contextTurns contextChars contextWindow contextTrigger summaryTurns compressions estimatedHistory lastInput lastCached lastWritten lastTurns'.split(' ')]);
+const names=new Set([...Object.keys(defaults),...'qqState calls tokens handled bubbles searches exaCalls webCalls searchEngine webMode multiReply notes retrieval hits turns proactive waiting pushed pushLimit browsePreference browseEnabled browsed browseLimit biliEnabled biliSharing biliReplies biliComments biliCount chatSource callSource auxSource localAsr chatModel callAvailable callMode cameraMode autoRecord rvcModel rvcIndex rvcIndexRate rvcPitch rvcReady qqTtsJa qqTtsZh qqVoiceLanguage qqVoiceId qqVoiceResident qqVoice qqVoiceCaption qqVoiceReady qqVoiceIssue qqVoiceSource qqVoicePhase voiceChoice contextTurns contextChars contextWindow contextTrigger summaryTurns compressions estimatedHistory lastInput lastCached lastWritten lastTurns allInput allCached allWritten lastMode temporary summaryFailed'.split(' ')]);
 const fatal=new Set(['noKey','badVault','memoryError','invalidProfile']);
 const scalar=x=>['number','boolean'].includes(typeof x)||typeof x==='string'&&x.length<=240;
 const fields=(packet,list)=>Object.fromEntries([...list].filter(k=>scalar(packet[k])).map(k=>[k,packet[k]]));
@@ -69,7 +69,12 @@ export function createSupervisor({profiles,root,localRoot,env,offline=false,plug
       s.menus.bili={...s.bili,name:packet.name,matrix:packet.matrix};
     }else if(type==='liveStatus'){
       s.call=fields(packet,['phase','desktop','wake','pet','video','expiresAt','portUnavailable','phoneIssue']);
-      s.menus.connection={...s.call,matrix:packet.matrix,localUrl:packet.localUrl};
+      const active=['opening','ready','connecting','active'].includes(packet.phase);
+      const previous=s.menus.connection;
+      const callRun=packet.phase==='opening'?(packet.callRun??randomUUID()):active?previous?.callRun:undefined;
+      s.menus.connection={...s.call,callRun,...(packet.phase==='ready'?{
+        matrix:packet.matrix,localUrl:packet.localUrl,phoneUrl:packet.phoneUrl
+      }:{})};
     }else if(type==='avatarStudio'){
       s.menus.studio=packet.localUrl;
     }else if(type==='workerReady'){
@@ -176,7 +181,7 @@ export function createSupervisor({profiles,root,localRoot,env,offline=false,plug
     const s=member(id);
     if(shutting||!s.worker||s.retiring)throw fault('offline');
     if(!permitted.has(message?.type))throw fault('invalid');
-    if(s.offline&&!['memory','preference'].includes(message.type))throw fault('unavailable');
+    if(s.offline&&!['memory','preference','import','export'].includes(message.type))throw fault('unavailable');
     const worker=s.worker;
     const {request,v,type,...body}=await worker.request(message,timeout);
     if(worker!==s.worker)throw fault('stale');
