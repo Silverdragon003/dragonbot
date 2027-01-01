@@ -145,6 +145,25 @@ def stream_pcm(chunks, np, emit, cancelled):
     return sent
 
 
+def clip_samples(chunks, np, cancelled):
+    """Release the codec before acknowledging an interrupted whole clip."""
+    audio = []
+    frames = 0
+    with closing(chunks):
+        if cancelled and cancelled():
+            return
+        for chunk in chunks:
+            if cancelled and cancelled():
+                return
+            frames += chunk.codec_frames
+            audio.append(np.asarray(chunk.audio, dtype=np.float32).reshape(-1).copy())
+    if not audio or frames >= MAX_FRAMES:
+        raise ValueError('bounded speech')
+    samples = np.concatenate(audio)
+    fade_tail(samples, np)
+    return samples
+
+
 def load_int4(weights, torch):
     # The fork installs packed layers on an empty model. Never materialize
     # the full BF16 checkpoint, even briefly, when INT4 was selected.
@@ -294,15 +313,9 @@ def start():
         chunks = stream.iter_audio_chunks(inputs, request_id='local', **({} if int4 else {'seed': seed}))
         if emit is not None:
             return stream_pcm(chunks, np, emit, cancelled)
-        audio = []
-        frames = 0
-        for chunk in chunks:
-            frames += chunk.codec_frames
-            audio.append(np.asarray(chunk.audio, dtype=np.float32).reshape(-1).copy())
-        if not audio or frames >= MAX_FRAMES:
-            raise ValueError('bounded speech')
-        samples = np.concatenate(audio)
-        fade_tail(samples, np)
+        samples = clip_samples(chunks, np, cancelled)
+        if samples is None:
+            return
         return dict(accelerated=accelerated,
                     **tts_runtime.encode(samples, stream.sample_rate, np, sf, wave_only))
     return synth
@@ -311,4 +324,4 @@ def start():
 if __name__ == '__main__':
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import tts_runtime
-    tts_runtime.run_worker(start, HELLO, streaming=True, tones=True)
+    tts_runtime.run_worker(start, HELLO, streaming=True, tones=True, interruptible=True)

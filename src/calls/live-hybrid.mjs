@@ -1,6 +1,8 @@
 import {webcrypto,randomBytes} from 'node:crypto';
 import {sensitive,restorable} from '../memory/memory.mjs';
 import {speechGate} from './live-interruption.mjs';
+import {createPlayback,speechSegment} from './live-playback.mjs';
+import {bindVoice,renderSpeech} from './voice-contract.mjs';
 import {sessionBudget,topicPolicy} from './call-options.mjs';
 import {maxPcm} from './local-asr.mjs';
 import {networkFailure} from '../subscription/network.mjs';
@@ -134,16 +136,28 @@ export function voiceFeed(waitMs=9500){
 
 // The worker validates the bounded 24 kHz mono stream. A single clip owns
 // both the unacknowledged prefix and any chunks rendered ahead of playback.
-export async function streamPcm(voice,line,tone,signal,header,update){
+export async function streamPcm(voice,request,header,update){
   const clip={type:'pcm',header,chunks:[]};
-  const {duration}=await voice.stream(line,tone,signal,chunk=>{
-    if(signal.aborted)return;
-    clip.chunks.push(chunk);
-    update(clip);
-  });
-  if(signal.aborted)return;
-  clip.duration=duration;
-  update(clip);
+  let accepting=true;
+  try{
+    const result=await renderSpeech(voice,{...request,streaming:true,onChunk(chunk){
+      if(!accepting||request.signal.aborted)return;
+      clip.chunks.push(chunk);
+      update(clip);
+    }});
+    if(request.signal.aborted)return;
+    if(result.sound){
+      // The same voice may fall back to a whole clip before the first PCM
+      // packet. Never restart an already offered phrase from the beginning.
+      if(clip.chunks.length)throw new Error('unexpected clip after PCM');
+      update(result);
+    }else{
+      if(!clip.chunks.length||!Number.isFinite(result.duration)||result.duration<=0)
+        throw new Error('incomplete PCM');
+      clip.duration=result.duration;
+      update(clip);
+    }
+  }finally{accepting=false;}
 }
 
 // Live often emits ASCII punctuation even between Chinese words. Match the
@@ -176,6 +190,7 @@ export function phraseBoundary(text,chinese){
 export function conversation({voice,delegate,signal,language='ja',streaming=false,modelStreaming=false,remember=false,fullContext=false,settleMs=620,frameMs=2400,waitMs=9500,now=Date.now,
   duration,topics=topicPolicy({},duration),topicContext,sight,faces,resetThread}){
   if(!['ja','zh'].includes(language))throw new Error('unsupported language');
+  voice=bindVoice(voice);
   const chinese=language==='zh';
   // Only local ASR delegates text incrementally. Streaming audio from a
   // capable voice is independent of when the text becomes available.
@@ -189,6 +204,7 @@ export function conversation({voice,delegate,signal,language='ja',streaming=fals
       {history:history.slice(-6)};
   }
   const {publish}=feed;
+  const playback=createPlayback(publish,control,{legacyClip:!sight});
   // Do not replace an unacknowledged audio packet with a subtitle. After
   // playback starts the caption can arrive either during or after the clip.
   let lateCaption;
@@ -211,7 +227,7 @@ export function conversation({voice,delegate,signal,language='ja',streaming=fals
   }
   let begun=false,ended=false;
   let timer,turn,revision=0,fragments=[],utterance=0,committedEnd=-1,latestEnd=-1;
-  let camera=0,screen=false,highest=0,frameJob,capture,staged,received=0,windowAt=Date.now(),turns=0;
+  let camera=0,screen=false,highest=0,frameJob,capture,received=0,windowAt=Date.now(),turns=0;
   let sightTicket;
   // Only the phone can offer a quiet moment. Never pair an unsolicited line
   // with a fabricated user turn or reuse its camera frame for a real question.
@@ -227,18 +243,18 @@ export function conversation({voice,delegate,signal,language='ja',streaming=fals
     frameJob?.resolve(null);frameJob=null;capture=null;
   }
   function discard(continuation=false){
-    revision++;turn?.abort();turn=null;
+    revision++;playback.clear();turn?.abort();turn=null;
     lateCaption=null;
     clearTimeout(topic?.timer);topic=null;
     clearTimeout(timer);
     if(!continuation)clearFrame();
-    staged=null;
   }
   function stop(){
     if(ended)return;
     ended=true;discard();gate.clear();feed.close();fragments=[];seen.clear();
     if(timeline)timeline.length=0;
     if(!remember)history.length=0;
+    signal.removeEventListener('abort',stop);
     voice.close();
   }
   signal.addEventListener('abort',stop,{once:true});
@@ -252,11 +268,12 @@ export function conversation({voice,delegate,signal,language='ja',streaming=fals
     begun=true;
     if(fragments.length){plan();return;}
     const rev=revision;
-    voice.ready.then(audio=>{
+    Promise.resolve(voice.ready).then(audio=>{
       if(ended||revision!==rev||fragments.length)return;
+      if(!audio){publish({type:'idle'});return;}
       const zh=chinese?'喂，听得见吗？我在呢。':'喂？……呵呵，等你呢。';
-      staged={id:id(),greeting:true,line:chinese?zh:'もしもし。……ふふ、待ってたよ。'};
-      publish({type:'speak',id:staged.id,end:-1,zh,...audio,...(faces?{aux:false}:{})});
+      const greeting={id:id(),greeting:true,line:chinese?zh:'もしもし。……ふふ、待ってたよ。'};
+      playback.offer(greeting,{...audio,type:'speak',id:greeting.id,end:-1,zh,...(faces?{aux:false}:{})});
     }).catch(error=>{if(!ended&&revision===rev)failTurn(speechIssue(error));});
   }
   function listen(e){
@@ -265,6 +282,7 @@ export function conversation({voice,delegate,signal,language='ja',streaming=fals
     const marker=e.event_id||[e.start_ms,e.end_ms,e.delta].join('/');
     if(seen.has(marker))return;
     seen.add(marker);if(seen.size>1400)seen.delete(seen.values().next().value);
+    const staged=playback.current;
     const next=gate.push(e,{busy:!!(staged||turn),draft:!!turn&&(!staged||!!topic&&!staged.started),voiceText:staged?.line});
     if(next)acceptSpeech(next);
   }
@@ -366,7 +384,7 @@ export function conversation({voice,delegate,signal,language='ja',streaming=fals
     const t=now(),scene=d.scene===true;
     // An early check can skip only the unanswered delay. Never skip the
     // user's quiet period, minimum interval, cooldown or total budget.
-    if(d.after!==feed.version||turn||staged||fragments.length||t<quietUntil||
+    if(d.after!==feed.version||turn||playback.current||fragments.length||t<quietUntil||
         t<nextTopic||checks>=topics.limit||feed.type!=='idle')return false;
     if(t<ordinaryAt){
       if(!scene||t<sceneAt)return false;
@@ -388,16 +406,16 @@ export function conversation({voice,delegate,signal,language='ja',streaming=fals
       if(!validText(line,95)||!(chinese?/[\p{L}\p{N}]/u:/[ぁ-んァ-ヿ]/u).test(line))return;
       const zh=chinese?line:result.out.trim();
       if(recentRemarks.some(r=>r.zh===zh||r.line===line.trim())||streak&&/[?？]/u.test(line+zh))return;
-      const clip=id();
-      faces?.decide('output',line.trim(),clip,job.signal);
-      const sound=await voice.speak(line.trim(),result.tone,job.signal);
+      const clip={...speechSegment(),line:line.trim(),topic:slot.id,zh,signal:job.signal};
+      faces?.decide('output',clip.line,clip.id,job.signal);
+      const sound=await renderSpeech(voice,{id:clip.segmentId,utteranceId:clip.utteranceId,
+        line:clip.line,language,tone:result.tone,signal:job.signal,streaming:false});
       if(!alive())return;
-      staged={id:clip,line:line.trim(),topic:slot.id,zh,started:false};
-      publish({type:'speak',id:staged.id,topic:slot.id,end:latestEnd,zh,...sound,...faceTone(result.tone)});
+      playback.offer(clip,{...sound,type:'speak',id:clip.id,topic:slot.id,end:latestEnd,zh,...faceTone(result.tone)});
     })().catch(()=>{}).finally(()=>{
       // Poor visibility, a deliberate pass and a failed optional lookup are
       // all silence. Never show them as an error in the middle of a call.
-      if(alive()&&!staged)dropTopic();
+      if(alive()&&!playback.current)dropTopic();
     });
     return true;
   }
@@ -406,7 +424,7 @@ export function conversation({voice,delegate,signal,language='ja',streaming=fals
     const question=words();
     if(!question||!/[\p{L}\p{N}]/u.test(question)){shift();publish({type:'idle'});return;}
     const job=turn=new AbortController();
-    const alive=()=>!ended&&revision===rev&&!job.signal.aborted;
+    const alive=()=>!ended&&turn===job&&revision===rev&&!job.signal.aborted;
     if(Date.now()-windowAt>60000){windowAt=Date.now();received=0;}
     if(++received>14||++turns>maxTurns){failTurn('pace');return;}
     let stage='thinking';
@@ -422,12 +440,10 @@ export function conversation({voice,delegate,signal,language='ja',streaming=fals
       publish({type:stage});
       // Only one early cut per answer. The next clip may render in parallel
       // with playback, but cannot replace the first packet until its ACK.
-      let head,rendering,tail;
+      let head,rendering,tail,finalized=false;
       function offer(part){
         if(!alive()||!part.packet||part===tail&&!head.played)return;
-        staged=part;
-        publish(part.packet);
-        if(part.pcm?.duration)timer=setTimeout(()=>control({action:'skipped',id:part.id}),part.pcm.duration+18000);
+        playback.offer(part,part.packet);
       }
       async function render(part){
         if(!alive())return;
@@ -446,21 +462,22 @@ export function conversation({voice,delegate,signal,language='ja',streaming=fals
             header.zh=part.zh;
             if(!part.zh)header.captionPending=true;
           }
-          if(streaming)part.pcm=packet;
-          part.packet=streaming?packet:{type:'speak',...header,...packet};
+          if(packet.type==='pcm')part.pcm=packet;
+          part.packet=part.pcm??{...packet,type:'speak',...header};
           offer(part);
         }
-        if(streaming)await streamPcm(voice,line,tone,job.signal,header,update);
-        else update(await voice.speak(line,tone,job.signal));
+        const request={id:part.segmentId,utteranceId:part.utteranceId,line,language,tone,signal:job.signal,streaming};
+        if(streaming)await streamPcm(voice,request,header,update);
+        else update(await renderSpeech(voice,request));
       }
       function firstPart(line,zh,tone){
-        const part={id:id(),line,zh,tone,started:false};
+        const part={...speechSegment(),line,zh,tone,signal:job.signal};
         faces?.decide('output',line,part.id,job.signal);
         publish({type:'rendering'});
         return part;
       }
       function onSpeechText({text,tone,complete=false}){
-        if(!alive()||head||!validText(text,110)||!faceTone(tone).tone)return false;
+        if(!alive()||finalized||head||!validText(text,110)||!faceTone(tone).tone)return false;
         const partial=chinese?mandarinLine(text):text.trim();
         // Even without punctuation, closing the Japanese field is a safe
         // boundary. The model still has the Chinese subtitle left to write.
@@ -486,6 +503,7 @@ export function conversation({voice,delegate,signal,language='ja',streaming=fals
         ...(earlySpeech?{onSpeechText}:{}),...(!timeline&&unanswered?{opener:unanswered}:{}),alive});
       const result=safe?await (stats?measureVoiceRequests(stats,answer):answer()):
         {ja:'その話は、ここだけの秘密にしておこう。',out:'这件事，就当作我们之间的秘密吧。',tone:'soft'};
+      finalized=true;
       if(!alive())return;
       const line=chinese?result?.out:result?.ja;
       if(!validText(line,110)||!(chinese?/[\p{L}\p{N}]/u:/[ぁ-んァ-ヿ]/u).test(line)||
@@ -516,7 +534,7 @@ export function conversation({voice,delegate,signal,language='ja',streaming=fals
         return;
       }
       // One translation belongs to the first clip, even if it arrived late.
-      tail={id:id(),line:rest,zh:chinese?rest:'',tone:result.tone,pair,whole:spoken,started:false};
+      tail={...speechSegment(head.utteranceId),line:rest,zh:chinese?rest:'',tone:result.tone,pair,whole:spoken,signal:job.signal};
       await rendering;
       if(alive())await render(tail);
     }catch(error){
@@ -532,13 +550,13 @@ export function conversation({voice,delegate,signal,language='ja',streaming=fals
       if(!timeline&&!remember&&history.length>6)history.shift();
     }
     if(line)sight?.speech('assistant',line);
-    staged=null;turn=null;
+    turn=null;
     const follow=gate.atBoundary();
     if(follow)acceptSpeech(follow);
     else publish({type:'idle'});
   }
   function control(d){
-    if(ended)return false;
+    if(ended||!d)return false;
     if(d.action==='topic')return offerTopic(d);
     if(d.action==='skipTopic'){
       if(!topic||topic.id!==d.id||d.version!==highest)return false;
@@ -549,6 +567,7 @@ export function conversation({voice,delegate,signal,language='ja',streaming=fals
     if(d.action==='camera'&&Number.isSafeInteger(d.version)&&d.version>highest&&d.version<1000000&&typeof d.on==='boolean'){
       dropTopic();resetQuiet();
       clearFrame();highest=d.version;camera=d.on?highest:0;screen=d.on&&d.screen===true;
+      const staged=playback.current;
       const inflight=!!turn&&!staged&&fragments.length>0;
       if(inflight||sight&&!staged&&fragments.length&&begun){
         discard();listenForView();plan();
@@ -558,54 +577,45 @@ export function conversation({voice,delegate,signal,language='ja',streaming=fals
       resetThread?.({finishTurn:!!(turn&&(!fragments.length||staged?.advance))});
       return true;
     }
-    if(!staged||d.id!==staged.id)return false;
-    if(d.action==='began'){
+    const staged=playback.current,action=playback.receipt(d);
+    if(!action)return false;
+    if(action==='duplicate')return true;
+    if(action==='began'){
       faces?.cancel('input');
       if(topic){
         clearTimeout(topic.timer);
         topic.timer=setTimeout(dropTopic,30000);
       }
       if(!staged.greeting)shift();
-      staged.started=true;
       sendCaption(staged);
       return true;
     }
-    if(d.action==='played'||d.action==='skipped'){
-      if(staged.pcm){
-        if(d.action==='played'&&(!staged.started||!staged.pcm.duration))return false;
-        clearTimeout(timer);
-      }
-      faces?.cancel('output');
-      resetQuiet();
-      if(d.action==='skipped'||sight&&!staged.started)turn?.abort();
-      if(staged.advance&&staged.started&&d.action==='played'){
-        const first=staged;
-        staged=null;
-        gate.rememberVoice(first.line);
-        first.advance();
-        return true;
-      }
-      if(topic){
-        if(staged.started&&d.action==='played'){
-          previousTopic=unanswered=staged.zh;
-          timeline?.push({assistant:staged.zh});
-          recentRemarks.push({zh:staged.zh,line:staged.line});
-          if(recentRemarks.length>4)recentRemarks.shift();
-          streak=Math.min(streak+1,topics.retryMs.length);
-          // The browser measures from playback end. Allow for the same
-          // slight acknowledgement delay as the normal quiet period.
-          ordinaryAt=now()+topics.retryMs[streak-1]-500;
-          nextTopic=Math.max(nextTopic,now()+topics.cooldownMs);
-        }
-        clearTimeout(topic.timer);topic=null;
-      }
-      if(!staged.greeting)shift();
-      if(d.action==='played')gate.rememberVoice(staged.line);
-      const played=d.action==='played'&&(!sight||staged.started);
-      finishReply(played?staged.pair:null,played&&!staged.greeting?(staged.whole??staged.line):'');
+    faces?.cancel('output');
+    resetQuiet();
+    const played=action==='played';
+    if(!played){lateCaption=null;turn?.abort();}
+    else gate.rememberVoice(staged.line);
+    if(staged.advance&&played){
+      staged.advance();
       return true;
     }
-    return false;
+    if(topic){
+      if(staged.started&&played){
+        previousTopic=unanswered=staged.zh;
+        timeline?.push({assistant:staged.zh});
+        recentRemarks.push({zh:staged.zh,line:staged.line});
+        if(recentRemarks.length>4)recentRemarks.shift();
+        streak=Math.min(streak+1,topics.retryMs.length);
+        // The browser measures from playback end. Allow for the same
+        // slight acknowledgement delay as the normal quiet period.
+        ordinaryAt=now()+topics.retryMs[streak-1]-500;
+        nextTopic=Math.max(nextTopic,now()+topics.cooldownMs);
+      }
+      clearTimeout(topic.timer);topic=null;
+    }
+    if(!staged.greeting)shift();
+    finishReply(played?staged.pair:null,played&&!staged.greeting?(staged.whole??staged.line):'');
+    return true;
   }
   async function image(d,box){
     const pending=frameJob;

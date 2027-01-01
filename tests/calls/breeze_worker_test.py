@@ -4,9 +4,11 @@ import json
 from pathlib import Path
 from queue import Queue
 import runpy
+import sys
+from threading import Event
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, call
+from unittest.mock import Mock, call, patch
 
 import numpy as np
 
@@ -14,7 +16,8 @@ root = Path(__file__).resolve().parents[2] / 'voice'
 breeze = runpy.run_path(str(root / 'live-breeze.py'))
 VoiceStyle = breeze['VoiceStyle']
 stream_pcm = breeze['stream_pcm']
-requests = runpy.run_path(str(root / 'tts_runtime.py'))['_requests']
+tts_runtime = runpy.run_path(str(root / 'tts_runtime.py'))
+requests = tts_runtime['_requests']
 
 
 def chunk(level, count=1920, frames=1):
@@ -24,7 +27,6 @@ def chunk(level, count=1920, frames=1):
 class BreezeAcceleration(unittest.TestCase):
     def test_failed_graph_capture_retries_only_the_required_stages(self):
         from contextlib import nullcontext
-        from unittest.mock import patch
 
         prepare = breeze['prepare_stream']
         for failure, expected in (
@@ -154,6 +156,72 @@ class BreezeVoiceStyle(unittest.TestCase):
 
 
 class BreezeStream(unittest.TestCase):
+    def test_ready_clip_cancel_and_next_reply_on_one_private_pipe(self):
+        accepted, drained, replied = Event(), Event(), Event()
+        packets = []
+
+        def commands():
+            yield b'{"id":1,"text":"old"}'
+            yield b'{"cancel":1}'
+            accepted.set()
+            if drained.wait(2):
+                yield b'{"id":2,"text":"new"}'
+                replied.wait(2)
+
+        def receive(data):
+            packet = json.loads(data)
+            packets.append(packet)
+            if packet['type'] == 'cancelled':
+                drained.set()
+            elif packet['type'] == 'reply':
+                replied.set()
+
+        def synth(text, wave_only=False, cancelled=None):
+            if text == 'old' and accepted.wait(2) and cancelled():
+                return None
+            return {'sound': text}
+
+        stdin = SimpleNamespace(buffer=commands())
+        stdout = SimpleNamespace(buffer=SimpleNamespace(write=receive, flush=lambda: None))
+        with patch.object(sys, 'stdin', stdin), patch.object(sys, 'stdout', stdout):
+            tts_runtime['run_worker'](lambda: synth, 'greeting', streaming=True, interruptible=True)
+        self.assertEqual([p['type'] for p in packets], ['ready', 'cancelled', 'reply'])
+        self.assertIs(packets[0]['interruptible'], True)
+        self.assertEqual(packets[1], {'type': 'cancelled', 'id': 1})
+        self.assertEqual((packets[2]['id'], packets[2]['sound']), (2, 'new'))
+
+    def test_whole_clip_interrupt_releases_codec_and_next_clip_uses_its_own_signal(self):
+        pipe = Queue()
+        jobs = requests(iter(lambda: pipe.get(timeout=5), None), True, interruptible=True)
+        pipe.put(b'{"id":1}')
+        _, cancel = next(jobs)
+        closed = []
+
+        def source():
+            try:
+                yield chunk(.3)
+                pipe.put(b'{"cancel":1}')
+                self.assertTrue(cancel.wait(2))
+                yield chunk(.4)
+                self.fail('cancelled clip advanced')
+            finally:
+                closed.append(True)
+
+        samples = breeze['clip_samples']
+        self.assertIsNone(samples(source(), np, cancel.is_set))
+        self.assertEqual(closed, [True])
+        pipe.put(b'{"id":2}')
+        _, second = next(jobs)
+        pipe.put(b'{"cancel":1}')
+        pipe.put(b'{"id":3, "stream":true}')
+        _, third = next(jobs)
+        current = samples((chunk(.3) for _ in range(4)), np, second.is_set)
+        self.assertEqual(len(current), 7680)
+        self.assertEqual(current[-1], 0)
+        self.assertFalse(third.is_set())
+        pipe.put(None)
+        self.assertEqual(list(jobs), [])
+
     def test_audio_before_eos_preserves_pause_and_gain(self):
         blocks = []
 

@@ -4,8 +4,9 @@ import {dirname} from 'node:path';
 import {createInterface} from 'node:readline';
 import {voicePaths,referenceFor,hasEngine,speechRunner} from './voice-paths.mjs';
 export {hasEngine,breezeHome,modelAvailability} from './voice-paths.mjs';
-import {isBreeze,modelsByLanguage,modelFor} from './tts-models.mjs';
-import {supportsStyle,workerStyle} from './voice-styles.mjs';
+import {modelsByLanguage,modelFor} from './tts-models.mjs';
+import {ttsAdapters} from './tts-adapters.mjs';
+import {voiceCaps} from './voice-contract.mjs';
 import {defaults} from './call-options.mjs';
 
 const ROOT=voicePaths.ttsHome||'';
@@ -14,26 +15,19 @@ export function hasModel(language){
 }
 export function speechRoute(reference,language,paths=voicePaths){
   const model=modelFor(reference,language);
-  if(!model||!hasEngine(model,paths)||(isBreeze(model)&&!reference.refText?.trim()))return null;
+  if(!model||!hasEngine(model,paths)||(ttsAdapters[model].requiresTranscript&&!reference.refText?.trim()))return null;
   return {model,...speechRunner(model,paths)};
 }
 const defaultVoice=language=>language==='zh'?defaults.ttsZh:defaults.ttsJa;
 export function canSpeak(language='ja',voiceId=defaultVoice(language)){
   return !!speechRoute(referenceFor(voiceId),language);
 }
-function delivery(reference,language,model,breezeEmotion){
-  const style=supportsStyle(language,model)?workerStyle(reference,language):undefined;
-  const dynamicTone=isBreeze(model)&&(style
-    ?style.dynamic&&Object.values(style.tones).some(Boolean)
-    :breezeEmotion===true&&reference.bundled===true&&reference.id==='whale');
-  return {style,dynamicTone};
-}
 // QQ needs to know whether to request a tone before it has text to synthesize.
 export function speechInfo(language,voiceId){
   const reference=referenceFor(voiceId),route=speechRoute(reference,language);
   if(!route)return null;
-  const {dynamicTone}=delivery(reference,language,route.model,voicePaths.breezeEmotion);
-  return {dynamicTone};
+  const {tones}=ttsAdapters[route.model].bind(reference,route.home,voicePaths.breezeEmotion);
+  return {dynamicTone:!!tones.length};
 }
 function workerEnv(reference){
   // Never inherit a provider key, QQ credential, cloud token, or Python import path.
@@ -61,12 +55,14 @@ export function speechPlan({accelerated=true,language='ja',voiceId=defaultVoice(
   const route=speechRoute(reference,language);
   if(!route)throw new Error('voice missing');
   const {model}=route;
-  const {style,dynamicTone}=delivery(reference,language,model,breezeEmotion);
-  // Only VoxCPM supports two languages. It receives the language per utterance.
-  const key=createHash('sha256').update(JSON.stringify([model,voiceId,reference.sha256,
-    accelerated===true,isBreeze(model)?reference.refText:null,style,dynamicTone])).digest('hex');
+  const adapter=ttsAdapters[model],binding=adapter.bind(reference,route.home,breezeEmotion);
+  const dynamicTone=!!binding.tones.length;
+  // The host derives this same key locally. Only a worker that accepts a
+  // language on each request can share its weights across languages.
+  const key=createHash('sha256').update(JSON.stringify([adapter.version,route,voiceId,reference.sha256,
+    accelerated===true,adapter.perJobLanguage?null:language,binding])).digest('hex');
   return {key,model,language,dynamicTone,start:options=>startSpeech({
-    reference,route,language,style,dynamicTone,accelerated},options)};
+    reference,route,language,adapter,binding,dynamicTone,accelerated},options)};
 }
 export function openSpeech(options={}){
   return speechPlan(options).start(options);
@@ -74,17 +70,14 @@ export function openSpeech(options={}){
 
 // Each process owns one engine and one reference. No HTTP server, dynamic paths or
 // persistent audio files. One running inference and at most one pending job.
-function startSpeech({reference,route,language,style,dynamicTone,accelerated},
+function startSpeech({reference,route,language,adapter,binding,dynamicTone,accelerated},
   {signal,waveGreeting=false,onClose,drainOnCancel=false}={}){
   if(signal?.aborted)throw new Error('voice missing');
   const {model,home,entry,exe}=route;
-  const breeze=isBreeze(model);
   const child=spawn(exe,['-I','-B','-X','utf8','-u',entry,ROOT,...(accelerated===true?['--accelerated']:[])],{cwd:home,windowsHide:true,
-    env:{...workerEnv(reference),ASTRA_TTS_LANGUAGE:language,...(breeze?{ASTRA_BREEZE_HOME:home}:{}),
-      ...(model==='breeze-int4'?{ASTRA_BREEZE_INT4:'1'}:{}),
-      ...(model==='irodori'&&style?{ASTRA_VOICE_STYLE:'1'}:{}),
+    env:{...workerEnv(reference),ASTRA_TTS_LANGUAGE:language,...binding.env,
       ...(waveGreeting?{ASTRA_WAVE_GREETING:'1'}:{})},stdio:['pipe','pipe','ignore']});
-  let closed=false,warmed=false,fast=false,streaming=false,pending,queued,id=0,resolve,reject,limit;
+  let closed=false,capabilities,fast=false,pending,queued,id=0,resolve,reject,limit;
   const ready=new Promise((r,j)=>{resolve=r;reject=j;});
   ready.catch(()=>{});
   const lines=createInterface({input:child.stdout,terminal:false});
@@ -100,15 +93,16 @@ function startSpeech({reference,route,language,style,dynamicTone,accelerated},
     onClose?.(err);
   }
   function pump(){
-    if(closed||pending||!warmed||!queued)return;
+    if(closed||pending||!capabilities||!queued)return;
     const item=pending=queued;queued=null;
     if(item.signal?.aborted){pending=null;item.reject(new Error('cancelled'));return;}
     // A valid streamed utterance can be almost 24 s long. Keep the fast
-    // worker's 20 s stall limit, bounded by the normal Breeze hard deadline.
+    // worker's 20 s stall limit, bounded by the stream's hard deadline.
     if(item.onChunk&&fast)item.stall=setTimeout(expired,20000).unref();
-    limit=setTimeout(expired,item.onChunk||(breeze&&!fast)?55000:20000);limit.unref();
+    const clipMs=fast?20000:adapter.slowClipMs??20000;
+    limit=setTimeout(expired,item.onChunk?55000:clipMs);limit.unref();
     child.stdin.write(JSON.stringify({id:item.id,text:item.text,tone:item.tone,stream:item.onChunk?true:undefined,
-      ...(model==='voxcpm'?{language:item.language,greeting:item.greeting}:{})})+'\n');
+      ...(adapter.perJobLanguage?{language:item.language,greeting:item.greeting}:{})})+'\n');
   }
   child.once('error',close);child.once('exit',close);
   child.stdin.on('error',close);child.stdout.on('error',close);
@@ -116,15 +110,16 @@ function startSpeech({reference,route,language,style,dynamicTone,accelerated},
     if(closed)return;
     let m;try{m=JSON.parse(line);}catch{return close();}
     if(!m||m.type==='fatal')return close();
-    if(m.type==='ready'&&!warmed&&audio(m)){
+    if(m.type==='ready'&&!capabilities&&audio(m)){
       // Any worker advertising this protocol must emit ordered 24 kHz mono PCM.
-      streaming=m.streaming===true;
-      warmed=true;fast=m.accelerated===true;clearTimeout(limit);resolve(shape(m));pump();return;
+      capabilities=voiceCaps({streaming:m.streaming===true,tones:binding.tones,interruptible:m.interruptible===true});
+      fast=m.accelerated===true;clearTimeout(limit);resolve(shape(m));pump();return;
     }
     const last=pending;
     if(!last)return close();
+    // Some legacy whole-clip workers emit a bare error for the only active job.
+    if(m.id!==last.id&&!(m.type==='error'&&m.id===undefined&&!last.onChunk))return close();
     if(last.onChunk){
-      if(m.id!==last.id)return close();
       if(m.type==='pcm'){
         if(last.cancelled)return;
         if(m.index!==last.index||last.index>=300||typeof m.pcm!=='string'||m.pcm.length>128000)return close();
@@ -138,18 +133,17 @@ function startSpeech({reference,route,language,style,dynamicTone,accelerated},
         return;
       }
       if(!['done','cancelled','error'].includes(m.type))return close();
-    }
+    }else if(!['reply','cancelled','error'].includes(m.type))return close();
     pending=null;clearTimeout(limit);clearTimeout(last.stall);
     if(last.onChunk&&m.type==='done'&&last.samples>5520&&m.samples===last.samples&&!last.cancelled)
       last.resolve({duration:Math.round(last.samples/24)});
-    else if(!last.onChunk&&m.type==='reply'&&m.id===last.id&&audio(m)&&!last.signal?.aborted)last.resolve(shape(m));
+    else if(!last.onChunk&&m.type==='reply'&&audio(m)&&!last.cancelled)last.resolve(shape(m));
     else last.reject(new Error('speech failed'));
     pump();
   });
   // Only the private child pipe carries the reference transcript. It is
   // neither a process argument nor a turn to be spoken.
-  if(breeze)child.stdin.write(JSON.stringify({refText:reference.refText,emotion:dynamicTone,style})+'\n');
-  else if(model==='irodori'&&style)child.stdin.write(JSON.stringify({style})+'\n');
+  if(binding.init)child.stdin.write(JSON.stringify(binding.init)+'\n');
   limit=setTimeout(expired,75000);limit.unref();
   signal?.addEventListener('abort',close,{once:true});
   function request(text,tone,signal,onChunk,lang,greeting){
@@ -157,36 +151,32 @@ function startSpeech({reference,route,language,style,dynamicTone,accelerated},
     const {promise,resolve,reject}=Promise.withResolvers();
     queued?.reject(new Error('superseded'));
     const item=queued={text,tone,signal,id:++id,resolve,reject,language:lang,greeting};
-    if(onChunk){
-      item.onChunk=onChunk;item.index=item.samples=0;
-      // Release the caller now, but keep the pipe reserved until the worker
-      // closes the old codec request and acknowledges its terminal state.
-      item.cancel=error=>{
-        if(item.cancelled)return;
-        item.cancelled=true;
-        if(item===queued)queued=null;
-        if(item===pending){
-          child.stdin.write(JSON.stringify({cancel:item.id})+'\n');
-          // The pool already released the cancelled caller. Keep its scheduler
-          // free to reprioritize the waiting jobs until Python actually stops.
-          if(drainOnCancel)return;
-        }
-        reject(error);
-      };
-      const abort=()=>item.cancel(new Error('cancelled'));
-      signal?.addEventListener('abort',abort,{once:true});
-      pump();
-      return promise.finally(()=>signal?.removeEventListener('abort',abort));
-    }
+    if(onChunk){item.onChunk=onChunk;item.index=item.samples=0;}
+    // Release the caller now. Keep the pipe reserved even for an engine that
+    // can only discard output, until the matching terminal response arrives.
+    item.cancel=error=>{
+      if(item.cancelled)return;
+      item.cancelled=true;
+      if(item===queued)queued=null;
+      if(item===pending){
+        // Older stream workers understand cancel only during PCM output.
+        if(onChunk||capabilities.cancel==='interrupt')child.stdin.write(JSON.stringify({cancel:item.id})+'\n');
+        if(drainOnCancel)return;
+      }
+      reject(error);
+    };
+    const abort=()=>item.cancel(new Error('cancelled'));
+    signal?.addEventListener('abort',abort,{once:true});
     pump();
-    return promise;
+    return promise.finally(()=>signal?.removeEventListener('abort',abort));
   }
   function stream(text,tone,signal,onChunk){
     if(typeof onChunk!=='function')return Promise.reject(new Error('missing audio callback'));
     return request(text,tone,signal,onChunk);
   }
   return {model,ready,close,dynamicTone,get closed(){return closed;},
-    get stream(){return streaming?stream:undefined;},
+    get capabilities(){return capabilities;},
+    get stream(){return capabilities?.audioOutput==='clip-and-pcm24'?stream:undefined;},
     speak(text,tone,signal,lang){return request(text,tone,signal,undefined,lang);},
     greeting(lang,signal){return request(undefined,undefined,signal,undefined,lang,true);}
   };

@@ -10,7 +10,7 @@ import {createVoiceReplies} from '../../src/chat/voice-reply.mjs';
 
 const pcm=Buffer.alloc(11520,1).toString('base64');
 const audio={fmt:'wav',sound:'A'.repeat(110),duration:400};
-function worker(t,streaming=true,breezeEmotion=false,drainOnCancel=false){
+function worker(t,streaming=true,breezeEmotion=false,drainOnCancel=false,interruptible=false){
   const sent=[],child=Object.assign(new EventEmitter(),{
     stdin:new PassThrough(),stdout:new PassThrough(),kill(){this.exitCode=0;}
   });
@@ -33,8 +33,9 @@ function worker(t,streaming=true,breezeEmotion=false,drainOnCancel=false){
   assert.ok(init.refText);
   assert.equal(init.emotion,breezeEmotion===true);
   assert.equal(voice.dynamicTone,init.emotion);
+  assert.equal(voice.capabilities,undefined);
   assert.equal(voice.stream,undefined);
-  reply({type:'ready',...audio,streaming,accelerated:true});
+  reply({type:'ready',...audio,streaming,accelerated:true,interruptible});
   return {voice,reply,sent};
 }
 
@@ -48,6 +49,8 @@ test('only the opted-in Breeze speaker advertises tone to QQ and a borrowed call
     pool.call(true);
     const lease=pool.borrow({language:'zh',voiceId:'whale',accelerated:true,signal:new AbortController().signal});
     assert.equal(lease.dynamicTone,option===true);
+    assert.deepEqual(lease.capabilities,{version:1,textInput:'phrase',audioOutput:'clip-and-pcm24',
+      tones:option===true?['quiet','warm','tease','bright','soft']:[],cancel:'discard'});
     const clip=lease.speak('今天能再来一碗吗？','bright');
     assert.deepEqual(sent,[{id:1,text:'今天能再来一碗吗？',tone:'bright'}]);
     reply({type:'reply',id:1,...audio});await clip;
@@ -196,4 +199,41 @@ test('old Breeze workers do not advertise streaming',async t=>{
   const {voice}=worker(t,false);
   await voice.ready;
   assert.equal(voice.stream,undefined);
+  assert.equal(voice.capabilities.audioOutput,'clip');
+  assert.equal(voice.capabilities.cancel,'discard');
+});
+
+test('Whole clips abort promptly but keep their slot until interrupt or discard finishes',async t=>{
+  for(const interruptible of [true,false]){
+    const {voice,reply,sent}=worker(t,true,false,false,interruptible);
+    await voice.ready;
+    assert.equal(voice.capabilities.cancel,interruptible?'interrupt':'discard');
+    const current=new AbortController(),queued=new AbortController();
+    const first=voice.speak('周六吃火锅。','warm',current.signal);
+    const second=voice.speak('我先看看时间。','warm',queued.signal);
+    queued.abort();current.abort();
+    await Promise.all([assert.rejects(first,/cancelled/),assert.rejects(second,/cancelled/)]);
+    const next=voice.speak('改到周日吧。','bright');
+    assert.deepEqual(sent.slice(1),interruptible?[{cancel:1}]:[]);
+    reply(interruptible?{type:'cancelled',id:1}:{type:'reply',id:1,...audio});
+    assert.deepEqual(sent.at(-1),{id:3,text:'改到周日吧。',tone:'bright'});
+    reply({type:'reply',id:3,...audio,duration:820});
+    assert.equal((await next).duration,820);
+  }
+});
+
+test('A shared clip drains even after an interruptible worker accepts cancellation',async t=>{
+  const {voice,reply,sent}=worker(t,true,true,true,true);
+  await voice.ready;
+  const current=new AbortController();
+  const request=voice.speak('等一下。','warm',current.signal);
+  let finished=false;
+  request.catch(()=>{finished=true;});
+  current.abort();
+  assert.deepEqual(sent.at(-1),{cancel:1});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(finished,false);
+  reply({type:'cancelled',id:1});
+  await assert.rejects(request);
+  assert.equal(finished,true);
 });

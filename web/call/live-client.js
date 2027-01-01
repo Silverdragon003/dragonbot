@@ -724,13 +724,13 @@ function stopReply(keepCaption=false){
   window.AstraTiming?.cancel();
   actor?.phase('stop');
   if(!keepCaption)pendingCaptionId='';
-  if(breeze){
-    lastBreeze=playingId;breeze.close();breeze=null;localAudio=null;
+  if(pcmPlayer){
+    lastPcmId=playingId;pcmPlayer.close();pcmPlayer=null;localAudio=null;
   }
   playingId='';localPending=null;
-  if(wholeBreeze){
-    if(wholeBreeze.node)window.AstraBreeze.stop(ctx,localAudio,[wholeBreeze.node]);
-    wholeBreeze=null;localAudio=null;
+  if(wholeClip){
+    if(wholeClip.node)window.AstraPcm.stop(ctx,localAudio,[wholeClip.node]);
+    wholeClip=null;localAudio=null;
   }
   if(localAudio){
     localAudio.onended=null;
@@ -771,8 +771,8 @@ async function speakLocal(m){
   if(m.topic&&!topics.valid(m.topic)){void action({action:'skipped',id:m.id});return;}
   if(m.end<acceptedEnd&&acceptedEnd>=0){void action({action:'skipped',id:m.id});return;}
   stopReply();playingId=m.id;
-  // Track a Breeze clip through resume, decode and the began acknowledgement.
-  if(m.breeze&&window.AstraBreeze)wholeBreeze={node:null};
+  // Track every local clip through resume, decode and the began acknowledgement.
+  if(window.AstraPcm)wholeClip={node:null};
   const valid=()=>own===serial&&playingId===m.id&&mode()==='active';
   try{
     if(!ctx)throw new Error('no audio');
@@ -790,22 +790,22 @@ async function speakLocal(m){
     }
     const node=ctx.createBufferSource();
     node.buffer=decoded;
-    if(wholeBreeze){
-      localAudio=ctx.createGain();wholeBreeze.node=node;
+    if(wholeClip){
+      localAudio=ctx.createGain();wholeClip.node=node;
       node.connect(localAudio);
     }else localAudio=node;
     localAudio.connect(ctx.destination);recorder?.tap(localAudio);observeVoice(localAudio);
     node.onended=async()=>{
       if(!valid())return;
       node.disconnect();
-      if(wholeBreeze){
-        wholeBreeze.node=null;localAudio.disconnect();localAudio=null;
+      if(wholeClip){
+        wholeClip.node=null;localAudio.disconnect();localAudio=null;
       }
       // A short local clause can finish before its start ACK crosses the tunnel.
-      if(wholeBreeze||localAsr){
+      if(wholeClip||localAsr){
         const ack=await began;
         if(!valid()||!ack?.accepted)return;
-        wholeBreeze=null;
+        wholeClip=null;
       }
       playingId='';localAudio=null;voiceStatus('');topics.finished();
       actor?.phase('stop');
@@ -818,7 +818,7 @@ async function speakLocal(m){
     window.AstraTiming?.scheduled(m,ctx.currentTime,decoded);
     actor?.speak(m);
     const began=action({action:'began',id:m.id});
-    if(wholeBreeze||localAsr){
+    if(wholeClip||localAsr){
       const ack=await began;
       if(valid()&&!ack?.accepted){
         stopReply();voiceStatus('');
@@ -833,15 +833,15 @@ async function speakLocal(m){
   }
 }
 // Match the worker's minimum playable prefix, including trimmed lead-ins.
-let breeze=null,wholeBreeze=null,lastBreeze='',breezeBuffer=230;
-function receiveBreeze(m,own){
-  if(!m.id||m.id===lastBreeze)return;
-  if(breeze&&playingId===m.id){
-    try{breeze.push(m);}catch{skip();}
+let pcmPlayer=null,wholeClip=null,lastPcmId='',pcmBufferMs=230;
+function receivePcm(m,own){
+  if(!m.id||m.id===lastPcmId)return;
+  if(pcmPlayer&&playingId===m.id){
+    try{pcmPlayer.push(m);}catch{skip();}
     return;
   }
   function skip(quiet=false){
-    stopReply();lastBreeze=m.id;voiceStatus(quiet?'':'这句没能播放，请再说一次');
+    stopReply();lastPcmId=m.id;voiceStatus(quiet?'':'这句没能播放，请再说一次');
     void action({action:'skipped',id:m.id});
   }
   if(m.offset!==0){
@@ -857,8 +857,8 @@ function receiveBreeze(m,own){
   if(!canStart())return skip(true);
   let began;
   try{
-    breeze=window.AstraBreeze({
-      ctx,decode:bytes64,targetMs:breezeBuffer,canStart,failed:skip,
+    pcmPlayer=window.AstraPcm({
+      ctx,decode:bytes64,targetMs:pcmBufferMs,canStart,failed:skip,
       scheduled:window.AstraTiming?.enabled?(start,buffer)=>window.AstraTiming.scheduled(m,start,buffer):null,
       paused(blocked){
         show('play',blocked);
@@ -876,15 +876,15 @@ function receiveBreeze(m,own){
         // Serialized acknowledgements matter on short clips and slow tunnels.
         const ack=await began;
         if(!current()||!ack?.accepted)return;
-        breezeBuffer=stats.targetMs;
-        console.debug('Breeze PCM',stats);
+        pcmBufferMs=stats.targetMs;
+        console.debug('Local PCM',stats);
         stopReply(true);voiceStatus('');topics.finished();
         void action({action:'played',id:m.id});
       }
     });
-    localAudio=breeze.bus;recorder?.tap(localAudio);observeVoice(localAudio);
+    localAudio=pcmPlayer.bus;recorder?.tap(localAudio);observeVoice(localAudio);
     if(ctx.state!=='running')ctx.resume().catch(()=>{});
-    breeze.push(m);
+    pcmPlayer.push(m);
   }catch{skip();}
 }
 function handleLocal(m,own){
@@ -895,8 +895,8 @@ function handleLocal(m,own){
     // A later status or the next clip may overtake the subtitle in the feed.
     if(m.subtitle&&['idle','rendering','speak','pcm'].includes(m.type))localCaption(m.subtitle);
   }
-  if(m.type==='pcm'){topicBusy=false;receiveBreeze(m,own);return;}
-  if((breeze||wholeBreeze||localAsr&&playingId&&m.type==='error')&&m.type!=='subtitle'&&m.type!=='listening')stopReply();
+  if(m.type==='pcm'){topicBusy=false;receivePcm(m,own);return;}
+  if((pcmPlayer||wholeClip||localAsr&&playingId&&m.type==='error')&&m.type!=='subtitle'&&m.type!=='listening')stopReply();
   if(!m.topic)actor?.phase(m.type);
   if(m.type!=='subtitle')topicBusy=!m.topic&&['thinking','rendering','frame'].includes(m.type);
   switch(m.type){
@@ -1110,7 +1110,7 @@ function release(){
   vcLoading=null;vcPub='';nativeTrack=null;nativeLevel=0;releaseLevel();
   if(vcStream){vcStream.close();vcStream=null;localAudio=null;}
   joinWithVideo=false;stopCamera('',true);cameraSlot=null;stopReply();relayKey=null;rx=0;lastHeard=acceptedEnd=-1;phaseHint='';
-  lastBreeze='';breezeBuffer=230;
+  lastPcmId='';pcmBufferMs=230;
   clearTimeout(timeout);clearTimeout(beatTimer);cancelAnimationFrame(raf);
   localStream?.getTracks().forEach(t=>t.stop());localStream=null;
   if(events)events.onmessage=events.onclose=null;
@@ -1525,7 +1525,7 @@ async function dial(fromWake=false){
     control=newControl();
     const request={sdp,token,control,mode:selection,pub,remember:$('remember').checked};
     if(localAsr&&window.AstraTiming&&$('callTiming').checked)request.callTiming=true;
-    if(hybrid&&!converted&&typeof window.AstraBreeze==='function'){
+    if(hybrid&&!converted&&typeof window.AstraPcm==='function'){
       request.pcmPlayback=true;
       // Running older backends can serve this page before the next restart.
       if(selection==='zh')request.breezeStreaming=true;

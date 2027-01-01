@@ -9,6 +9,7 @@ import {openReferenceLibrary,breezeTranscripts} from '../../src/calls/voice-impo
 import {breezeInt4Home,readVoicePaths,referenceFor} from '../../src/calls/voice-paths.mjs';
 import {acceptsCallOption} from '../../src/calls/call-options.mjs';
 import {modelFor,changedRoutes} from '../../src/calls/tts-models.mjs';
+import {ttsAdapters} from '../../src/calls/tts-adapters.mjs';
 import {styleMenu,workerStyle} from '../../src/calls/voice-styles.mjs';
 import {modelAvailability,speechRoute,breezeHome} from '../../src/calls/live-speech.mjs';
 import {createVoiceReplies} from '../../src/chat/voice-reply.mjs';
@@ -79,6 +80,15 @@ test('新导入的中日声线只用参考音，风格分开保存，重启后�
   const custom=openReferenceLibrary(root).resolve(id);
   assert.equal(workerStyle(custom,'zh').prompt,'慢一点');
   assert.equal(workerStyle(custom,'ja').tones.quiet,'静かに');
+  for(const name of ['breeze','breeze-int4']){
+    const binding=ttsAdapters[name].bind(custom,root);
+    assert.deepEqual(binding.tones,['tease']);
+    assert.equal(binding.init.style.temperature,0.6);
+    assert.equal(binding.init.refText,refText);
+    assert.ok(!JSON.stringify(binding.env).includes(refText));
+  }
+  assert.deepEqual(ttsAdapters.irodori.bind(custom).tones,['quiet']);
+  assert.deepEqual(ttsAdapters.voxcpm.bind(custom).tones,[]);
   const voiceStyles={...custom.voiceStyles,ja:{}};
   assert.equal(change(library,custom,{ttsModels,refText,voiceStyles}).result,'ok');
   const plain=library.resolve(id);
@@ -100,6 +110,7 @@ test('未配置风格的旧日语声线继续沿用原语气，清空后不再�
   const old=library.resolve(id);
   const menu=()=>styleMenu(library.menu(),modelFor,false).voices[0];
   assert.equal(workerStyle(old,'ja'),undefined);
+  assert.deepEqual(ttsAdapters.irodori.bind(old).tones,['quiet','warm','tease','bright','soft']);
   const preset=menu().voiceStyles.ja;
   assert.equal(preset.dynamic,true);
   assert.match(preset.tones.quiet,/夜更け/);
@@ -107,6 +118,7 @@ test('未配置风格的旧日语声线继续沿用原语气，清空后不再�
   assert.equal(library.resolve(id).voiceStyles,undefined);
   assert.equal(change(library,old,{voiceStyles:{ja:{}}}).result,'ok');
   const cleared=openReferenceLibrary(root).resolve(id);
+  assert.deepEqual(ttsAdapters.irodori.bind(cleared).tones,[]);
   assert.deepEqual(changedRoutes([old],[cleared]),[{id,language:'ja'}]);
   assert.equal(menu().voiceStyles.ja.tones.quiet,'');
   assert.equal(change(library,cleared,{voiceStyles:menu().presetStyles}).result,'ok');

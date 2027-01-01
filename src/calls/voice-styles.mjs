@@ -6,7 +6,7 @@ import {looksSecret} from '../memory/guards.mjs';
 // Python and the editor share the same labels and captions. Missing settings on
 // disk mean "keep the old delivery"; an explicitly blank style means clone only.
 const presets=JSON.parse(readFileSync(new URL('../../voice/style-presets.json',import.meta.url),'utf8'));
-const toneKeys=Object.keys(presets.zh.tones);
+export const toneKeys=Object.freeze(Object.keys(presets.zh.tones));
 const record=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 export const styleModel={zh:'breeze',ja:'irodori'};
 export const isBreeze=model=>model==='breeze'||model==='breeze-int4';

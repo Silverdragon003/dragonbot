@@ -15,7 +15,7 @@ import {reactionFeed} from './reply-cues.mjs';
 import {activeRules,enabledSpecials,renderProfile} from '../../web/call/avatar-options.js';
 import {isStockVoice,voiceName} from './voice-settings.mjs';
 import {canSpeak,openSpeech} from './live-speech.mjs';
-import {isBreeze} from './tts-models.mjs';
+import {bindVoice,usePcm} from './voice-contract.mjs';
 import {conversation,exchange,sightPacketChars,speechIssue} from './live-hybrid.mjs';
 import {liveConversation} from './live-japanese.mjs';
 import {canConvert,openConverter} from './live-vc-worker.mjs';
@@ -247,8 +247,9 @@ export function createCalls({key,subscription=false,readContext,callDefaults=()=
     if(language==='native')return;
     try{
       const options={signal:c.abort.signal,accelerated:c.accelerated,language,voiceId:c.voices[language]};
-      const worker=c.voice=residentSpeech?.borrow(options)??(language==='vc'?
-        converter({signal:c.abort.signal,selection:c.rvc}):speech(options));
+      const borrowed=residentSpeech?.borrow(options);
+      const worker=c.voice=language==='vc'?(borrowed??converter({signal:c.abort.signal,selection:c.rvc})):
+        bindVoice(borrowed??speech(options));
       worker.ready.then(audio=>{
         if(!active(c)||c.voice!==worker)return;
         c.warm=true;c.graphReady=audio?.accelerated===true;
@@ -368,9 +369,7 @@ export function createCalls({key,subscription=false,readContext,callDefaults=()=
       const snap=await feed.poll(data.after,cancel.signal);
       res.off('close',disconnect);
       if(!active(c)||!snap||res.destroyed)return end(res,200,{});
-      const value=!watchingReactions&&snap.value.type==='speak'&&isBreeze(c.voice?.model)
-        ?{...snap.value,breeze:true}:snap.value;
-      const packet=await c.box.seal(value,(watchingReactions?'reaction:':'reply:')+snap.seq);
+      const packet=await c.box.seal(snap.value,(watchingReactions?'reaction:':'reply:')+snap.seq);
       // A PCM prefix survives appends to its own clip, never an interruption or replacement.
       if(!active(c)||res.destroyed||!(snap.current?snap.current():snap.seq===feed.version))return end(res,200,{});
       return end(res,200,{seq:snap.seq,packet});
@@ -480,7 +479,7 @@ export function createCalls({key,subscription=false,readContext,callDefaults=()=
     if(choices)c.faces=reactionFeed({choices,judge,signal:c.abort.signal,now});
     c.avatar=null;
     try{
-      const context=await readContext();
+      const context=await readContext({remember});
       if(!active(c)||!context||res.destroyed)throw new Error('cancelled');
       c.nativeVoice=context.nativeVoice;
       // The accepted invitation owns its translator, even when RVC is enabled
@@ -497,11 +496,8 @@ export function createCalls({key,subscription=false,readContext,callDefaults=()=
       const sight=localAsr?subscriptionSight({append:async()=>{},describe,signal:c.abort.signal,now,sightTiming:c.sightTiming}):null;
       const subscriptionPhone=localAsr&&subscription?createPhoneSession(c.abort.signal):null;
       if(language){
-        // The invitation owns both settings. The client only reports its
-        // playback capability. Legacy clients supported PCM in Chinese only.
-        const canPlayPcm=data.pcmPlayback===true||
-          (data.pcmPlayback===undefined&&language==='zh'&&data.breezeStreaming===true);
-        const streaming=c.audioStreaming&&canPlayPcm&&!converted&&typeof c.voice.stream==='function';
+        // The client advertises playback support, never user preferences.
+        const streaming=!converted&&usePcm(c.voice,c.audioStreaming,language,data);
         if(converted){
           c.vcPub=data.pub;
           attachConverter(c);

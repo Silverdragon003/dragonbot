@@ -13,7 +13,8 @@ import {ExaError} from '../search/exa.mjs';
 import {networkFailure} from '../subscription/network.mjs';
 import {createContext,readDigest,tailStart} from '../memory/context.mjs';
 import {createMemoryEditor} from '../memory/editor.mjs';
-import {callTurns,callTicket,recoverCall,readCallSummary,prepareCallReview,applyCallReview} from '../memory/call-review.mjs';
+import {readCallSummary} from '../memory/call-review.mjs';
+import {createCallTasks} from '../memory/call-tasks.mjs';
 import {clearFollowUps,dueFollowUp,pruneFollowUps,removeFollowUp,restoreFollowUps} from '../memory/follow-ups.mjs';
 import {webPlan,webMode,webSummary,searchEngine,engineName,groundExa,wantsCitation,wantsDetail,casualReply,repeatSources,validateQuery,unsafeSearch,noSources,rejectedLink,voicedSearch} from '../search/web.mjs';
 import {planReply,pauseMs,typingPause,multiCommand,multiEnabled,preview} from './replies.mjs';
@@ -49,7 +50,6 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
   // transport: a gateway reconnect must not invalidate an active call.
   let privacyVersion=0,callQuestion=null,inviteDelivery,cancelledThrough=0;
   const shortcutCopies=new WeakMap();
-  let reviews=Promise.resolve(),reviewScope=new AbortController();
   let running=false,qqState,profileGeneration=0;
   const canCall=()=>running&&!!data&&!fault;
   const canChat=()=>online&&!!owner&&canCall();
@@ -152,47 +152,54 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
     return rvcState();
   }
   const allowVoiceWeb=()=>webMode(data)==='auto'&&searchEngine(data)==='exa'&&!!exa&&!!readExa;
+  const reviews=createCallTasks({
+    now,recall,
+    get:()=>canCall()?{data,session,owner,stamp:privacyVersion,connection:profileGeneration,
+      allowFollow:!!owner&&data.enabled&&qqState!=='paused'}:null,
+    enqueue(write){
+      pending++;
+      const result=queue.then(write).finally(()=>pending--);
+      queue=result.catch(()=>{});
+      return result;
+    },
+    archive(next,turns){
+      delay(next,now());
+      const before=session;
+      session=[...session,...turns];
+      if(!save(next)){session=before;return false;}
+      state('online');
+      return true;
+    },
+    save(next){
+      const saved=save(next,true);
+      if(saved&&pending===1&&!busy)state('online');
+      return saved;
+    },
+    reviewCall:reviewCall&&(async input=>{
+      calls++;
+      const response=await reviewCall(input);
+      tokens+=response?.tokens||0;
+      return response;
+    })
+  });
   const voice=voiceFactory?.({
     callDefaults:()=>canCall()?callPreferences():{callMode:'live',cameraMode:'off'},
     callTuning:()=>tuning(canCall()?data:null),
     conversionSettings:()=>canCall()?rvcSelection(data,rvc):null,
     previewVoice:()=>canCall()?effectiveVoice(data,...profiles):undefined,
     recordingDefault:()=>canCall()?recordingMode(data.autoRecord):'off',
-    async readContext(){
+    async readContext({remember}={remember:true}){
       if(!canCall())return null;
       const stamp=privacyVersion,connection=profileGeneration;
       const turns=recentCallPairs(session);
       const notes=data.notes.length?await recall.search(data,turns.at(-1)?.user||'',{turns}):[];
       if(!canCall()||stamp!==privacyVersion||connection!==profileGeneration)return null;
       const {time,callSummary}=context(data,now(),'chat');
-      return {stamp,connection,...callVoice(data,...profiles),time,callSummary,notes,turns,
+      return reviews.authorize({stamp,connection,...callVoice(data,...profiles),time,callSummary,notes,turns,
         hasEarlier:session.length>turns.length,
-        previous:data.previous,digest:data.digest?.text,web:allowVoiceWeb()?'auto':'off'};
+        previous:data.previous,digest:data.digest?.text,web:allowVoiceWeb()?'auto':'off'},remember);
     },
-    onCommit(turns,from){
-      if(!canCall()||!turns?.length)return;
-      const at=now();
-      pending++;
-      queue=queue.then(()=>{
-        if(!canCall()||from.stamp!==privacyVersion||from.connection!==profileGeneration)return;
-        const useful=callTurns(turns);
-        if(!useful.length)return;
-        // Calls made before pairing or while QQ is paused may add memories,
-        // but must not queue private follow-ups for a future QQ login.
-        const ticket=reviewCall&&callTicket((data.digest?.turns||0)+session.length,useful,at,data.enabled&&!!owner&&qqState!=='paused');
-        const next={...data,waiting:false};
-        if(ticket)next.pendingCalls=[...(next.pendingCalls||[]),ticket];
-        delay(next,now());
-        const before=session;
-        session=[...before,...useful];
-        if(!save(next)){session=before;return;}
-        state('online');
-        if(ticket)scheduleReview(ticket,useful);
-      }).catch(()=>{}).finally(()=>pending--);
-      // The call transport does not await this promise. In particular, never
-      // make the QQ queue wait for a network request that commits back to it.
-      return queue.then(()=>reviews);
-    },
+    onCommit:reviews.finish,
     async translate(text,{signal,needJapanese=false,vcSubtitle=false,captionContext,captionPrefix,captionModel=data?.captionModel}){
       const stamp=privacyVersion;
       const valid=()=>canCall()&&!signal.aborted&&stamp===privacyVersion;
@@ -338,45 +345,6 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
     connecting:'电话正在接通。',
     active:'我已经在听了。想挂断可以发 /挂断。'
   })[voice?.phase]||'还没在打电话。发「打个电话」就能找我。';
-  function scheduleReview(ticket,turns){
-    const {signal}=reviewScope;
-    const current=()=>!signal.aborted&&canCall()&&data.pendingCalls?.includes(ticket);
-    reviews=reviews.then(async()=>{
-      if(!current())return;
-      let result;
-      try{
-        result=await prepareCallReview({data,turns,at:ticket.at,signal,recall,
-          reviewCall:async input=>{
-            calls++;
-            const response=await reviewCall(input);
-            tokens+=response?.tokens||0;
-            return response;
-          }});
-      }catch{/* Keep the original exchanges even when extraction fails. */}
-      if(!current())return;
-      pending++;
-      queue=queue.then(()=>{
-        if(!current())return;
-        const next=result?applyCallReview(data,result,ticket.allowFollow,now(),ticket.excludedTopics):{...data};
-        next.pendingCalls=data.pendingCalls.filter(t=>t!==ticket);
-        next.callReviewFailed=!result;
-        if(save(next)&&pending===1&&!busy)state('online');
-      }).finally(()=>pending--);
-      await queue;
-    }).catch(()=>{});
-  }
-  function resumeReviews(){
-    if(!reviewCall||!canCall()||!data.pendingCalls?.length)return;
-    const restore=[];
-    for(const entry of data.pendingCalls){
-      const turns=entry&&!entry.retried?recoverCall(entry,session,data.digest):[];
-      if(turns.length)restore.push({ticket:{...entry,retried:true},turns});
-    }
-    // Only retry an interrupted request once, never a completed failure.
-    const next={...data,pendingCalls:restore.map(r=>r.ticket)};
-    if(restore.length<data.pendingCalls.length)next.callReviewFailed=true;
-    if(save(next))for(const job of restore)scheduleReview(job.ticket,job.turns);
-  }
   function cancelDelivery(){
     inviteDelivery?.abort();
     inviteDelivery=null;
@@ -386,7 +354,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
     callQuestion=null;
     if(discard){
       privacyVersion++;
-      reviewScope.abort();reviewScope=new AbortController();reviews=Promise.resolve();
+      reviews.cancel();
     }
     return voice?.stop('ended',discard);
   }
@@ -565,9 +533,12 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
       voiceChoice:effectiveVoice(data,...profiles),hasSilver:!!silverVoice,hasFrost:!!frostVoice,hasSugar:!!sugarVoice,
       result:data?.lastResult??'',...extra});
   }
-  function save(next=data){
+  function save(next=data,review=false){
     if(fault)return false;
-    try{recall.prune(next);next.turns=savedTurns(session);storage?.save(next);data=next;return true;}
+    try{
+      reviews.beforeSave(next,review);
+      recall.prune(next);next.turns=savedTurns(session);storage?.save(next);data=next;return true;
+    }
     catch{fault=true;state('memoryError');return false;}
   }
   // Read the last saved snapshot. Commit synchronously only when no task can
@@ -678,7 +649,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
     running=true;load();syncSpeaker();
     if(first&&canCall()){
       publishNative();
-      resumeReviews();
+      reviews.restore();
       bili?.start(owner,()=>data,meterBili);
     }
     state('online');

@@ -1,12 +1,19 @@
 import {speechPlan} from './live-speech.mjs';
+import {bindVoice,renderSpeech,voiceCapabilities,voiceCaps} from './voice-contract.mjs';
 
 // One scheduler per loaded voice. Do not put another job into openSpeech's
 // single pending slot: it supersedes earlier requests from the same caller.
 function sharedSpeaker(plan,forget){
   const users=new Set(),waiting=[],greetings=new Map();
-  let busy=false,closed=false;
-  const worker=plan.start({waveGreeting:true,drainOnCancel:true,onClose:close});
+  let busy=false,closed=false,capabilities;
+  const worker=bindVoice(plan.start({waveGreeting:true,drainOnCancel:true,onClose:close}));
+  const native=typeof worker.synthesize==='function';
   const ready=worker.ready.then(clip=>{
+    // Pin the warmed worker's declaration for all leases. A method alone is
+    // sufficient only on a legacy worker with no capability declaration.
+    const caps=voiceCapabilities(worker);
+    capabilities=caps.audioOutput==='clip-and-pcm24'&&!native&&typeof worker.stream!=='function'
+      ?voiceCaps({tones:caps.tones,interruptible:caps.cancel==='interrupt'}):caps;
     greetings.set(plan.language,clip);
     return clip;
   });
@@ -29,7 +36,10 @@ function sharedSpeaker(plan,forget){
       const [job]=waiting.splice(index<0?0:index,1);
       if(job){
         try{job.resolve(await job.run(job.signal));}
-        catch(error){job.reject(error);}
+        catch(error){
+          job.reject(error);
+          if(native&&worker.closed)close(error);
+        }
         finally{job.signal.removeEventListener('abort',job.cancel);}
       }
       busy=false;
@@ -54,17 +64,23 @@ function sharedSpeaker(plan,forget){
     const voice={
       ready:ready.then(()=>{
         lifetime.signal.throwIfAborted();
-        // Only a bilingual VoxCPM reference can need a second greeting.
-        return greetings.get(language)??enqueue(async signal=>{
+        // A bilingual reference can need a second greeting.
+        if(greetings.has(language)||!worker.greeting)return greetings.get(language);
+        return enqueue(async signal=>{
           if(!greetings.has(language))greetings.set(language,await worker.greeting(language,signal));
           return greetings.get(language);
         },call,lifetime.signal);
       }),
-      get streaming(){return typeof worker.stream==='function';},
-      speak({text,tone,call},cancel,onChunk){
+      get capabilities(){return capabilities;},
+      get streaming(){return capabilities?.audioOutput==='clip-and-pcm24';},
+      speak({text,tone,call,segmentId,utteranceId},cancel,onChunk){
+        if(onChunk&&!voice.streaming)return Promise.reject(Error('stream unavailable'));
         const signal=AbortSignal.any([lifetime.signal,cancel]);
-        return enqueue(stop=>onChunk?worker.stream(text,tone,stop,onChunk):
-          worker.speak(text,tone,stop,language),call,signal);
+        const segment={id:segmentId,utteranceId};
+        if(native)return enqueue(stop=>renderSpeech(worker,{...segment,line:text,language,tone,signal:stop,
+          streaming:!!onChunk,onChunk,awaitDrain:true}),call,signal);
+        return enqueue(stop=>onChunk?worker.stream(text,tone,stop,onChunk,segment):
+          worker.speak(text,tone,stop,language,segment),call,signal);
       },
       close(error){
         if(!users.delete(voice))return;

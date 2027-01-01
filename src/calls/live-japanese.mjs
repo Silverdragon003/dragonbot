@@ -1,10 +1,10 @@
 import {randomUUID} from 'node:crypto';
 import {sessionBudget} from './call-options.mjs';
-import {setTimeout as wait} from 'node:timers/promises';
 import {voiceFeed,mandarinLine,speechIssue,streamPcm,phraseBoundary} from './live-hybrid.mjs';
 import {networkFailure} from '../subscription/network.mjs';
-import {speechGate} from './live-interruption.mjs';
-import {isBreeze} from './tts-models.mjs';
+import {speechGate,waitForTranslation} from './live-interruption.mjs';
+import {createPlayback,speechSegment} from './live-playback.mjs';
+import {bindVoice,renderSpeech,voiceCapabilities} from './voice-contract.mjs';
 import {createCaptionContext} from './caption-context.mjs';
 import {sensitive,restorable} from '../memory/memory.mjs';
 
@@ -78,17 +78,20 @@ export function liveJapanese(options){return liveConversation({...options,langua
 export function liveConversation({voice,signal,translate,language='ja',streaming=false,remember=false,reactions=false,faces,settleMs=720,waitMs=9500,captionGrace=225,duration}){
   const maxSegments=sessionBudget(250,duration);
   if(!['ja','zh'].includes(language))throw new Error('unsupported language');
+  voice=bindVoice(voice);
   const chinese=language==='zh';
-  const expressiveChinese=chinese&&isBreeze(voice.model)&&voice.dynamicTone===true;
-  const delivery=reactions&&(expressiveChinese||!chinese&&voice.model==='irodori')?phraseDelivery():null;
+  const tones=voiceCapabilities(voice).tones;
+  const expressiveChinese=chinese&&tones.length>0;
+  const delivery=reactions&&tones.length?phraseDelivery():null;
   const captions=chinese?null:createCaptionContext();
   let captionTurn,observer,assessed=false;
   const feed=voiceFeed(waitMs),seen=new Set(),history=[],queue=[],gate=speechGate(language);
+  const playback=createPlayback(feed.publish,control);
   // Track fragment boundaries alongside the pending text. Local TTS can be
   // multiple utterances behind Live, including two phrases in one delta.
   const spans=[];
   let ended=false,started=false,latestInput=-1,lastOutput=-1;
-  let request='',pending='',timer,playTimeout,rendering=null,shown=null,continuation=null;
+  let request='',pending='',timer,rendering=null,shown=null,continuation=null;
   let epoch=new AbortController(),minute=Date.now(),count=0,total=0;
   function accept(e,side){
     if(ended||typeof e?.delta!=='string'||!e.delta||e.delta.length>1800||
@@ -100,7 +103,7 @@ export function liveConversation({voice,signal,translate,language='ja',streaming
     return true;
   }
   function stopPending(){
-    clearTimeout(timer);clearTimeout(playTimeout);playTimeout=null;
+    clearTimeout(timer);playback.clear();
     delivery?.clear();
     captionTurn=undefined;
     epoch.abort();pending='';spans.length=queue.length=0;shown=null;continuation=null;
@@ -208,9 +211,13 @@ export function liveConversation({voice,signal,translate,language='ja',streaming
     }
     // The second sentence often carries the answer. Group only contiguous
     // speech after an explicit question, and only commit acknowledged clips.
-    if(user)continuation=remember?{pair:null}:null;
+    if(user||!continuation)continuation={utteranceId:randomUUID(),pair:null};
     if(captions&&(user||!captionTurn))captionTurn=captions.begin(user);
-    const job={id:randomUUID(),user,raw,cues:cues.slice(-24),turn:continuation,captionTurn,end:latestInput,signal:epoch.signal};
+    // Skipping one clip cancels just that translation, expression and sound.
+    // Interrupting the utterance also cancels everything prefetched behind it.
+    const cancel=new AbortController();
+    const job={...speechSegment(continuation.utteranceId),user,raw,cues:cues.slice(-24),
+      turn:remember?continuation:null,captionTurn,end:latestInput,cancel,signal:AbortSignal.any([epoch.signal,cancel.signal])};
     if(words)job.toneIds=job.cues.filter(id=>words.has(id));
     if(faces){
       // The same utterance can span several short TTS clips. Charge only
@@ -223,7 +230,7 @@ export function liveConversation({voice,signal,translate,language='ja',streaming
     pump();
   }
   function caption(job){
-    if(ended||job.signal.aborted||shown!==job||!job.began||!job.zh||job.sentText===job.zh)return;
+    if(ended||job.signal.aborted||shown!==job||!job.started||!job.zh||job.sentText===job.zh)return;
     job.sentText=job.zh;
     feed.publish({type:'subtitle',id:job.id,zh:job.zh});
   }
@@ -237,26 +244,23 @@ export function liveConversation({voice,signal,translate,language='ja',streaming
     // Never wait for Decisions. Reuse only events already received for
     // the words in this clip, even when rendering ahead of playback.
     const choice=delivery?.select(job.toneIds);
-    if(choice){job.tone=choice.style;job.toneCue=choice.id;}
+    if(choice&&tones.includes(choice.style)){job.tone=choice.style;job.toneCue=choice.id;}
     return job.tone??(expressiveChinese?mandarinTone(job.line):tone(job.line));
   }
   async function synthesize(job,translated){
     const {line,signal}=job,style=deliveryTone(job);
+    const request={id:job.segmentId,utteranceId:job.utteranceId,line,language,tone:style,signal,streaming};
     if(streaming){
-      // Skipping one clip must not cancel the rest of this epoch. A late
-      // Japanese translation can follow the prefix once playback begins.
-      job.cancel=new AbortController();
-      const active=AbortSignal.any([signal,job.cancel.signal]);
-      return streamPcm(voice,line,style,active,header(job),clip=>{
+      return streamPcm(voice,request,header(job),clip=>{
         job.clip=clip;
-        if(job.sent)feed.publish(clip);
+        if(playback.current===job)playback.offer(job,clip);
         else if(queue[0]===job)pump();
       });
     }
-    const clip=await voice.speak(line,style,signal);
+    const clip=await renderSpeech(voice,request);
     if(signal.aborted)return;
     // Only whole clips have a subtitle grace period.
-    if(translated&&!job.zh&&captionGrace>0)await Promise.race([translated,wait(captionGrace)]);
+    if(translated&&!job.zh&&captionGrace>0)await waitForTranslation(translated,signal,captionGrace);
     if(!signal.aborted)job.clip=clip;
   }
   async function render(job){
@@ -281,11 +285,11 @@ export function liveConversation({voice,signal,translate,language='ja',streaming
     })().catch(error=>{
       // A missing optional caption cannot interrupt Japanese speech. When
       // the model replied in another language we need a translation first.
-      if(!needJapanese)return;
+      if(signal.aborted||!needJapanese)return;
       const issue=networkFailure(error);
       job.failed=issue?'translation-'+issue:'translation';
     });
-    if(needJapanese)await translated;
+    if(needJapanese)await waitForTranslation(translated,signal);
     if(signal.aborted)return;
     const line=needJapanese?job.line:raw;
     if(!line){job.failed??='translation';return;}
@@ -296,22 +300,21 @@ export function liveConversation({voice,signal,translate,language='ja',streaming
     if(ended||!started)return;
     while(queue[0]?.failed){
       const job=queue.shift();
+      const sent=playback.current===job;
+      if(sent)playback.clear();
+      job.cancel.abort();
       if(shown===job)shown=null;
-      if(job.sent||!queue.length)feed.publish({type:'error',kind:job.failed});
+      if(sent||!queue.length)feed.publish({type:'error',kind:job.failed});
     }
     const first=queue[0];
     if(!first)return;
-    if(first.clip&&!first.sent){
-      first.sent=true;first.sentText=first.zh||first.line;
+    if(first.clip&&playback.current!==first){
+      first.sentText=first.zh||first.line;
       shown=first;
       // A translation may have arrived during synthesis or prefetch.
       if(first.clip.type==='pcm')first.clip.header.zh=first.sentText;
-      feed.publish(first.clip.type==='pcm'?first.clip:{type:'speak',...header(first),...first.clip});
+      playback.offer(first,first.clip.type==='pcm'?first.clip:{...first.clip,type:'speak',...header(first)});
     }
-    // The worker deadline covers synthesis. Only start the playback deadline
-    // once the whole clip has a known duration and is actually offered.
-    if(first.clip?.duration&&!playTimeout)
-      playTimeout=setTimeout(()=>control({action:'skipped',id:first.id}),first.clip.duration+18000);
     if(rendering)return;
     const next=queue.slice(0,2).find(j=>!j.clip&&!j.failed);
     if(!next)return;
@@ -320,16 +323,16 @@ export function liveConversation({voice,signal,translate,language='ja',streaming
   }
   function control(d){
     const first=queue[0];
-    if(ended||!first?.sent||first.id!==d?.id)return false;
-    if(d.action==='began'){
+    if(ended||!first||playback.current!==first)return false;
+    const action=playback.receipt(d);
+    if(!action)return false;
+    if(action==='duplicate')return true;
+    if(action==='began'){
       faces?.cancel('input');
-      first.began=true;caption(first);return true;
+      caption(first);return true;
     }
-    if(d.action!=='played'&&d.action!=='skipped')return false;
-    if(first.cancel&&d.action==='played'&&(!first.began||!first.clip.duration))return false;
-    clearTimeout(playTimeout);playTimeout=null;queue.shift();
-    if(d.action==='skipped')first.cancel?.abort();
-    if(d.action==='played'&&first.began){
+    queue.shift();
+    if(action==='played'){
       gate.rememberVoice(first.line);
       observer?.('assistant',first.line);
       captions?.append(first.captionTurn,first.line);
@@ -345,14 +348,19 @@ export function liveConversation({voice,signal,translate,language='ja',streaming
           prior.assistant+=answer;
         }
       }
-    }else shown=null;
+    }else{
+      shown=null;
+      first.cancel.abort();
+    }
     // A late translation may still update the visible line after playback.
     first.clip=null;
     if(!queue.length&&!pending){
       const follow=gate.atBoundary();
       if(follow){acceptSpeech(follow);return true;}
     }
-    if(first.sentText!==first.zh&&first.zh)caption(first);
+    // A translation can finish while the device is still decoding. A skip
+    // must retire the unstarted packet even if that caption is waiting.
+    if(action==='played'&&first.sentText!==first.zh&&first.zh)caption(first);
     // Don't wake a pending poll with idle just before publishing a ready
     // PCM prefix. The replaced idle packet would cost another round trip.
     else if(queue[0]?.clip?.type!=='pcm'||queue[0].failed)feed.publish({type:'idle'});

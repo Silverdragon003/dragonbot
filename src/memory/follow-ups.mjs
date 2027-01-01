@@ -5,7 +5,7 @@ const hour=3600000;
 const lifetime=48*hour;
 const timestamp=n=>Number.isSafeInteger(n)&&n>=0&&n<=8.64e15;
 const topicKey=topic=>topic.normalize('NFKC').toLowerCase().replace(/\s+/gu,'').replace(/[。，、,.!?…~]+$/gu,'');
-const fingerprint=topic=>createHash('sha256').update(topicKey(topic)).digest('hex');
+export const topicFingerprint=topic=>createHash('sha256').update(topicKey(topic)).digest('hex');
 const byTime=(a,b)=>a.at-b.at||a.id-b.id;
 const open=(f,ms)=>ms<f.at+lifetime;
 
@@ -50,7 +50,7 @@ export function mergeFollowUps(data,proposals,ms,excluded=[]){
   let seq=data.followSeq||0;
   for(const proposal of proposals){
     const f=item(proposal,ms);
-    if(!f||excluded.length&&excluded.includes(fingerprint(f.topic)))continue;
+    if(!f||excluded.length&&excluded.includes(topicFingerprint(f.topic)))continue;
     const key=topicKey(f.topic),prior=items.get(key);
     // An older call can finish analysing after a more recent QQ update.
     if(prior&&prior.createdAt>f.createdAt)continue;
@@ -90,7 +90,7 @@ export function removeFollowUp(data,chosen){
   // A pending call review may be about this same event. Do not keep the
   // deleted text or suppress any unrelated proposals in that review.
   for(const ticket of data.pendingCalls||[]){
-    if(ticket?.allowFollow)(ticket.excludedTopics??=[]).push(fingerprint(chosen.topic));
+    if(ticket?.allowFollow)(ticket.excludedTopics??=[]).push(topicFingerprint(chosen.topic));
   }
   return true;
 }

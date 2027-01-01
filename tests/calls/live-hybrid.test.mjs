@@ -4,6 +4,7 @@ import {webcrypto,randomBytes} from 'node:crypto';
 import {setTimeout as wait,setImmediate as flush} from 'node:timers/promises';
 import {EventEmitter} from 'node:events';
 import {conversation,exchange,voiceFeed} from '../../src/calls/live-hybrid.mjs';
+import {voiceCaps} from '../../src/calls/voice-contract.mjs';
 import {liveSession,listenSession,connectLive} from '../../src/calls/live-model.mjs';
 import {validOffer,createCalls} from '../../src/calls/live.mjs';
 import {createDialogue} from '../../src/chat/dialogue.mjs';
@@ -729,11 +730,29 @@ test('encrypted PCM respects the off switch and needs worker and client support;
     ['legacy on',true,{breezeStreaming:true},true],
     ['old worker',true,{pcmPlayback:true},false],
     ['other engine',true,{pcmPlayback:true},true],
+    ['v1 disabled',false,{pcmPlayback:true},false],
+    ['v1 no player',true,{},false],
+    ['v1 streaming',true,{pcmPlayback:true},true],
     ['breeze-int4',true,{pcmPlayback:true,audioStreaming:false},true]
   ]){
     const control=token(),client=await phone(),tail=Promise.withResolvers();
     let live,push;
-    const worker={model:mode==='other engine'?'test-voice':mode==='breeze-int4'?mode:'breeze',ready:Promise.resolve(audio),close(){},
+    const modern=mode.startsWith('v1 ');
+    let selected,releaseCount=0;
+    const worker=modern?{
+      capabilities:voiceCaps({streaming:true}),
+      async *synthesize(job,output){
+        selected=output;
+        if(output==='clip'){
+          yield {kind:'clip',mime:'audio/mpeg',bytes:Buffer.from(audio.sound,'base64'),durationMs:audio.duration};
+          return;
+        }
+        for(let i=0;i<3;i++)yield {kind:'pcm',index:i,bytes:Buffer.alloc(48000,3)};
+        await tail.promise;
+        yield {kind:'done',totalSamples:72000};
+      },
+      release(){releaseCount++;}
+    }:{model:mode==='other engine'?'test-voice':mode==='breeze-int4'?mode:'breeze',ready:Promise.resolve(audio),close(){},
       speak:async()=>audio,stream:mode==='old worker'?undefined:(line,tone,signal,emit)=>{
         push=emit;return tail.promise;
       }};
@@ -760,12 +779,15 @@ test('encrypted PCM respects the off switch and needs worker and client support;
     assert.ok(result.realtime);await client.pair(result.pub);
     await post('ping');
     live.output(fragment(1,'先说一段。'));await flush();
+    if(modern)assert.equal(selected,expected?'pcm24':'clip');
     if(!expected){
       assert.equal((await live.poll(0)).value.type,'speak',mode);
-      assert.equal(push,undefined);service.stop();continue;
+      assert.equal(push,undefined);service.stop();
+      if(modern)assert.equal(releaseCount,1);
+      continue;
     }
     const data=Buffer.alloc(48000,3).toString('base64');
-    push(data);push(data);push(data);
+    if(!modern){push(data);push(data);push(data);}
     const first=await post('next',{after:0});
     assert.ok(!JSON.stringify(first).includes(data));
     const prefix=await client.read(first.packet,'reply:'+first.seq);
@@ -785,6 +807,7 @@ test('encrypted PCM respects the off switch and needs worker and client support;
     const idle=await post('next',{after:0});
     assert.equal((await client.read(idle.packet,'reply:'+idle.seq)).type,'idle');
     service.stop();
+    if(modern)assert.equal(releaseCount,1);
   }
 });
 test('hybrid calls reuse the QQ assistant and conversation, never send camera input to web search',async t=>{

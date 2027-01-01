@@ -108,8 +108,8 @@ test('the call page distinguishes reply, translation, synthesis and session fail
   const handlers=code.slice(code.indexOf('function handleLocal('),code.indexOf('async function pollLocal('))+
     code.slice(code.indexOf('function sessionFailure('),code.indexOf('function desktopError('));
   let status,stops=0;
-  const view={actor:null,converted:false,localAsr:false,breeze:null,wholeBreeze:null,
-    stopReply(){stops++;view.breeze=view.wholeBreeze=null;},
+  const view={actor:null,converted:false,localAsr:false,pcmPlayer:null,wholeClip:null,
+    stopReply(){stops++;view.pcmPlayer=view.wholeClip=null;},
     voiceStatus:s=>{status=s;},finish:(...s)=>{status=s.join(' ');}};
   runInNewContext(handlers,view);
   for(const [kind,pattern] of [
@@ -124,7 +124,7 @@ test('the call page distinguishes reply, translation, synthesis and session fail
     if(!kind.startsWith('voice'))assert.doesNotMatch(status,/配音/);
   }
   assert.equal(stops,0);
-  for(const active of ['breeze','wholeBreeze']){
+  for(const active of ['pcmPlayer','wholeClip']){
     view[active]={};
     const before=stops;
     view.handleLocal({type:'error',kind:'voice-timeout',message:'private'});

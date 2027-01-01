@@ -2,7 +2,7 @@
 
 // One local utterance. The speaker, recorder and avatar all observe the same
 // bus, including when a recording begins halfway through a sentence.
-window.AstraBreeze=function({ctx,decode,targetMs,canStart,started,finished,paused,failed,scheduled}){
+window.AstraBreeze=window.AstraPcm=function({ctx,decode,targetMs,canStart,started,finished,paused,failed,scheduled}){
   const rate=24000,bus=ctx.createGain(),nodes=new Set(),waiting=[];
   const first=performance.now();
   let offset=0,total=0,queued=0,next=0,done=false,closed=false,drained=false;
@@ -14,7 +14,7 @@ window.AstraBreeze=function({ctx,decode,targetMs,canStart,started,finished,pause
     if(closed)return;
     closed=true;
     ctx.removeEventListener('statechange',change);
-    window.AstraBreeze.stop(ctx,bus,nodes);
+    window.AstraPcm.stop(ctx,bus,nodes);
     nodes.clear();waiting.length=0;
   }
   function checkEnd(){
@@ -109,7 +109,7 @@ window.AstraBreeze=function({ctx,decode,targetMs,canStart,started,finished,pause
 
 // Abort the logical clip immediately. Only the retiring graph lives for
 // another 5 ms, including the recorder and avatar taps on the gain node.
-window.AstraBreeze.stop=function(ctx,bus,sources){
+window.AstraPcm.stop=function(ctx,bus,sources){
   const list=[...sources];
   let pending=list.length;
   if(!pending){bus.disconnect();return;}
@@ -127,7 +127,7 @@ window.AstraBreeze.stop=function(ctx,bus,sources){
     }
     node.onended=release;
     try{node.stop(fade?end:0);}
-    catch{console.warn('Breeze source already stopped');release();continue;}
+    catch{console.warn('Audio source already stopped');release();continue;}
     if(!fade)release();
   }
 };

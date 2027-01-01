@@ -2,6 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
+import {liveConversation} from '../../src/calls/live-japanese.mjs';
+import {bindVoice,usePcm,voiceCaps} from '../../src/calls/voice-contract.mjs';
+import {createDialogue} from '../../src/chat/dialogue.mjs';
+import {initial} from '../../src/memory/memory.mjs';
 
 const file=name=>readFileSync(new URL('../../web/call/'+name,import.meta.url),'utf8');
 const client=file('live-client.js');
@@ -44,10 +48,10 @@ function phone({state='running',ack={accepted:true}}={}){
     };}
   };
   let valid=true;
-  const env={window:{},ctx,atob,mode:()=>'active',serial:1,acceptedEnd:-1,
+  const env={window:{},ctx,atob,mode:()=>'active',serial:1,acceptedEnd:-1,lastHeard:-1,
     liveCue:null,liveLocal:true,localAsr:false,localPending:null,localAudio:null,playingId:'',topicBusy:false,
     actor:{phase(){},speak:m=>animation.push(m.id)},recorder:{tap:n=>taps.push(n)},observeVoice:n=>meters.push(n),
-    topics:{valid:()=>valid,speaking(){},finished(){},caller(){}},subtitles:{phrase:id=>captions.push(id)},
+    topics:{valid:()=>valid,speaking(){},finished(){},caller(){}},subtitles:{phrase:id=>captions.push(id),confirm(){}},
     show:(_,on)=>{env.button=on;},voiceStatus:s=>{env.hint=s;},console:{warn(){},debug:(_,s)=>stats.push(s)},
     performance:{now:()=>ctx.currentTime*1000},
     async action({action,id}){events.push([action,id]);return action==='began'?ack:{accepted:true};}};
@@ -61,6 +65,80 @@ function phone({state='running',ack={accepted:true}}={}){
   }
   return {send,handle,advance,nodes,ctx,events,stats,captions,animation,taps,meters,env,expire:()=>{valid=false;}};
 }
+
+// One in-memory run through the actual call queue, browser player, playback
+// receipts and QQ correction. No audio device, provider or account required.
+for(const streaming of [false,true])
+test('a second engine + browser + post-call review preserve only heard audio and the newer plan, PCM='+streaming,async t=>{
+  const at=Date.UTC(2026,4,5,10),device=phone();
+  const ac=new AbortController(),entered=Promise.withResolvers(),finish=Promise.withResolvers();
+  const saturday='周六去吃火锅',sunday='周日去吃火锅';
+  let hooks,saved={...initial(at),notes:[{text:'周五去吃火锅',pinned:false}]};
+  const bot=createDialogue({
+    owner:'test',now:()=>at,report(){},send:async()=>{},
+    openStorage:()=>({load:()=>structuredClone(saved),save:v=>{saved=structuredClone(v);}}),
+    voiceFactory:api=>{hooks=api;return {stop(){}};},
+    recall:{mode:'fixture',prune(){},sync(){},async search(d){return d.notes.map((n,i)=>({...n,ref:i+1}));}},
+    ask:async()=>({out:'收到。',notes:[{text:sunday,quote:sunday,replace:1}],
+      followUps:[{topic:sunday,hours:24,quote:sunday}]}),
+    reviewCall:async()=>{
+      entered.resolve();await finish.promise;
+      return {summary:saturday,notes:[{turn:1,kind:'fact',text:saturday,quote:saturday,replace:1}],
+        followUps:[{turn:1,topic:saturday,hours:12,quote:saturday}]};
+    }
+  });
+  t.after(()=>{finish.resolve();ac.abort();bot.disconnect();});
+  bot.ready();
+  const grant=await hooks.readContext({remember:true});
+  const modes=[];
+  const voice=bindVoice({
+    capabilities:voiceCaps({streaming:true}),
+    async *synthesize(job,mode){
+      modes.push(mode);
+      const bytes=Buffer.from(chunk(240),'base64');
+      if(mode==='clip'){yield {kind:'clip',bytes,mime:'audio/wav',durationMs:240};return;}
+      yield {kind:'pcm',index:0,bytes};
+      yield {kind:'done',totalSamples:bytes.length/2};
+    }
+  });
+  const call=liveConversation({voice,language:'zh',remember:true,signal:ac.signal,waitMs:80,
+    streaming:usePcm(voice,streaming,'zh',{pcmPlayback:true})});
+  device.env.action=async receipt=>{
+    device.events.push([receipt.action,receipt.id]);
+    return {accepted:call.control(receipt)};
+  };
+  const speech=(n,delta)=>({event_id:'turn-'+n,delta,start_ms:n*800,end_ms:n*800+740});
+  call.start();call.listen(speech(1,saturday+'，到时问问我。'));call.output(speech(2,'好呀。那你要不要加点虾滑？'));
+  let cursor=0;
+  async function deliver(type){
+    await tick();
+    const packet=await call.poll(cursor);
+    assert.equal(packet?.value.type,type);
+    cursor=packet.seq;device.handle(packet.value,1);await tick();
+    return packet.value.id;
+  }
+  const type=streaming?'pcm':'speak';
+  const first=await deliver(type);
+  device.advance(.3);
+  const second=await deliver(type);
+  call.listen(speech(3,'等一下，先别说。'));
+  await deliver('listening');
+  device.advance(1);await tick();
+  assert.deepEqual(modes,Array(2).fill(streaming?'pcm24':'clip'));
+  assert.deepEqual(device.events,[['began',first],['played',first],['began',second]]);
+  assert.equal(call.control({action:'played',id:second}),false);
+  assert.deepEqual(call.resume(),[{user:saturday+'，到时问问我。',assistant:'好呀。'}]);
+  ac.abort();
+  const review=hooks.onCommit(call.resume(),grant);
+  await entered.promise;
+  await bot.handle({kind:'c2c',messageId:'test',author:{id:'test'},content:'改成'+sunday+'。',
+    replyTarget:{scope:'c2c',targetId:'test',msgId:'test'}});
+  finish.resolve();await review;
+  assert.deepEqual(saved.notes.map(n=>n.text),[sunday]);
+  assert.deepEqual(saved.followUps.map(f=>f.topic),[sunday]);
+  assert.equal(saved.turns[0].assistant,'好呀。');
+  assert.equal(saved.pendingCalls.length,0);
+});
 
 test('Breeze plays before EOF, queues contiguous PCM and acknowledges the drained clip after began',async()=>{
   const {promise,resolve}=Promise.withResolvers();

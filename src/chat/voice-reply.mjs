@@ -1,4 +1,5 @@
 import {speechInfo,openSpeech} from '../calls/live-speech.mjs';
+import {bindVoice,renderSpeech,voiceCapabilities} from '../calls/voice-contract.mjs';
 import {sensitive} from '../memory/memory.mjs';
 
 // Only an approved short reply or its paired translation can become a voice message.
@@ -53,7 +54,7 @@ export function createVoiceReplies({upload,speech=desktopSpeech,available=speech
   function ensureWorker(){
     if(worker&&!worker.closed)return worker;
     loaded=false;
-    const active=worker=speech({language:selectedLanguage,voiceId:selected,accelerated:true});
+    const active=worker=bindVoice(speech({language:selectedLanguage,voiceId:selected,accelerated:true}));
     function failed(){
       if(active!==worker)return;
       worker=null;loaded=false;
@@ -115,29 +116,34 @@ export function createVoiceReplies({upload,speech=desktopSpeech,available=speech
     signal.throwIfAborted();
     const active=ensureWorker(),scope=new AbortController();
     active.setCalling?.(true);
+    function hangup(){borrowed.close();}
     function close(){
       if(scope.signal.aborted)return;
-      signal.removeEventListener('abort',close);
+      signal.removeEventListener('abort',hangup);
       lease=null;
       scope.abort();
       active.setCalling?.(false);
       if(worker!==active)active.close();
     }
-    signal.addEventListener('abort',close,{once:true});
-    async function speech(text,tone,cancel,onChunk){
-      const stop=cancel?AbortSignal.any([scope.signal,cancel]):scope.signal;
+    const scoped=cancel=>cancel?AbortSignal.any([scope.signal,cancel]):scope.signal;
+    async function speech(text,tone,cancel,onChunk,{id,utteranceId}={}){
+      const stop=scoped(cancel);
       stop.throwIfAborted();
-      const clip=await (onChunk?active.stream(text,tone,stop,pcm=>{
-        if(!stop.aborted)onChunk(pcm);
-      }):active.speak(text,tone,stop));
+      const clip=await renderSpeech(active,{id,utteranceId,language,line:text,tone,signal:stop,streaming:!!onChunk,onChunk});
       stop.throwIfAborted();
       return clip;
     }
-    return lease={
+    const borrowed=bindVoice({
       model:active.model,dynamicTone:active.dynamicTone,ready:active.ready,close,get closed(){return scope.signal.aborted||active.closed;},
+      get capabilities(){return active.capabilities;},
+      ...(active.synthesize?{synthesize(job,output,cancel){
+        return active.synthesize(job,output,scoped(cancel));
+      }}:{}),
       get stream(){return active.stream?speech:undefined;},
-      speak(text,tone,cancel){return speech(text,tone,cancel);}
-    };
+      speak(text,tone,cancel,_language,segment){return speech(text,tone,cancel,undefined,segment);}
+    },active);
+    signal.addEventListener('abort',hangup,{once:true});
+    return lease=borrowed;
   }
   // This path reads only the fixed local warm-up greeting. There is no
   // free-form input, QQ destination, upload, recording or model API call.
@@ -159,7 +165,7 @@ export function createVoiceReplies({upload,speech=desktopSpeech,available=speech
     }
     const current=trial={shared,language,voiceId};
     try{
-      current.worker=shared?worker:speech({language,voiceId,accelerated:true});
+      current.worker=shared?worker:bindVoice(speech({language,voiceId,accelerated:true}));
       const clip=await current.worker.ready;
       if(trial!==current)return {result:'cancelled'};
       if(clip?.fmt!=='wav'||!clip.sound)return {result:'failed'};
@@ -198,7 +204,7 @@ export function createVoiceReplies({upload,speech=desktopSpeech,available=speech
         timer=setTimeout(expire,prepareMs);
         timer.unref();
       }
-      const clip=await active.speak(line.text,line.tone,cancel);
+      const clip=await renderSpeech(active,{language,line:line.text,tone:line.tone,signal:cancel});
       cancel.throwIfAborted();
       // The clip owns its audio. No need to hold the model during QQ upload.
       finishSpeech();
@@ -228,7 +234,8 @@ export function createVoiceReplies({upload,speech=desktopSpeech,available=speech
   return {supports,select,prepare,call,borrow,audition,cancelAudition,refresh,get phase(){return phase;},
     get dynamicTone(){
       if(!keepWarm)return details(selected,selectedLanguage)?.dynamicTone===true;
-      return worker?.dynamicTone===true&&!worker.closed;
+      if(!worker||worker.closed)return false;
+      return worker.capabilities===undefined?worker.dynamicTone===true:voiceCapabilities(worker).tones.length>0;
     },
     close(){cancelAudition(false);lease?.close();select(null);}};
 }

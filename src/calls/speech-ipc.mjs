@@ -1,12 +1,17 @@
 import {createConnection,createServer} from 'node:net';
 import {createHmac,randomBytes} from 'node:crypto';
 import {speechPlan} from './live-speech.mjs';
+import {voiceCaps,parseVoiceCaps} from './voice-contract.mjs';
+import {legacyTones} from './tts-adapters.mjs';
 
 // The panel passes the same ephemeral secret to its workers and speech host
 // on stdin. Pipe names may be listed, so authenticate both ends before any
 // voice identifier, text or audio crosses a pipe. No TCP listener or key file.
 const nonce=()=>randomBytes(16).toString('hex');
 const validNonce=value=>typeof value==='string'&&/^[a-f0-9]{32}$/.test(value);
+const validId=value=>typeof value==='string'&&/^[a-zA-Z0-9_-]{1,96}$/.test(value);
+const validSegment=(segment,utterance)=>segment===undefined&&utterance===undefined||
+  validId(segment)&&validId(utterance);
 function channel(secret){
   if(typeof secret!=='string'||!/^[a-f0-9]{64}$/.test(secret))throw Error('speech session');
   const sign=data=>createHmac('sha256',secret).update(data).digest('hex');
@@ -74,7 +79,7 @@ export function speechServer(secret,pool){
           accelerated:m.accelerated,call:m.call===true},fail);
         voice.ready.then(clip=>{
           ready=true;
-          write(socket,{type:'ready',clip,streaming:voice.streaming});
+          write(socket,{type:'ready',clip:clip??null,streaming:voice.streaming,capabilities:voice.capabilities});
         },fail);
         return;
       }
@@ -83,14 +88,17 @@ export function speechServer(secret,pool){
         return;
       }
       if(!ready||!Number.isSafeInteger(m.id)||m.id<1||jobs.has(m.id)||jobs.size>=16||
+        !validSegment(m.segmentId,m.utteranceId)||
         typeof m.text!=='string'||!m.text||m.text.length>512||
         (m.tone!=null&&(typeof m.tone!=='string'||m.tone.length>32))||
-        (m.stream&&(!voice.streaming||!m.call)))return socket.destroy();
+        (m.stream!==undefined&&typeof m.stream!=='boolean')||
+        (m.stream&&(!voice.streaming||m.call!==true)))return socket.destroy();
       const ctl=new AbortController(),id=m.id;
       jobs.set(id,ctl);
       const send=packet=>{if(!ctl.signal.aborted)write(socket,{id,...packet});};
       const chunk=m.stream?pcm=>send({type:'pcm',pcm}):undefined;
-      voice.speak({text:m.text,tone:m.tone,call:m.call===true},ctl.signal,chunk)
+      voice.speak({text:m.text,tone:m.tone,call:m.call===true,
+        segmentId:m.segmentId,utteranceId:m.utteranceId},ctl.signal,chunk)
         .then(clip=>send({type:'reply',clip}),()=>send({type:'failed'}))
         .finally(()=>jobs.delete(id));
     });
@@ -111,7 +119,7 @@ export function sharedSpeech(secret,requestHost,resolve=speechPlan){
   return function open({signal,language='ja',voiceId,accelerated=true,call=true}){
     signal?.throwIfAborted();
     const {key,model,dynamicTone}=resolve({language,voiceId,accelerated});
-    let socket,retry,closed=false,streaming=false,id=0;
+    let socket,retry,closed=false,capabilities,id=0;
     const pending=new Map(),ready=Promise.withResolvers(),ended=Promise.withResolvers();
     ready.promise.catch(()=>{});
     const deadline=setTimeout(()=>close('timeout'),90000);
@@ -160,11 +168,15 @@ export function sharedSpeech(secret,requestHost,resolve=speechPlan){
         }
         if(m.type==='closed')return close(m.timeout?'timeout':undefined);
         if(!warmed){
-          if(m.type!=='ready'||!m.clip)return close();
+          if(m.type!=='ready'||(!m.clip&&m.clip!==null))return close();
           clearTimeout(deadline);
           warmed=true;
-          streaming=m.streaming===true;
-          ready.resolve(m.clip);
+          // Old hosts sent only "streaming". A malformed or unknown explicit
+          // declaration must never reactivate PCM through that fallback.
+          capabilities=m.capabilities===undefined
+            ?voiceCaps({streaming:m.streaming===true,tones:legacyTones({model,dynamicTone})})
+            :parseVoiceCaps(m.capabilities)??voiceCaps();
+          ready.resolve(m.clip??undefined);
           return;
         }
         const job=pending.get(m.id);
@@ -178,28 +190,37 @@ export function sharedSpeech(secret,requestHost,resolve=speechPlan){
         else job.reject(Error('speech failed'));
       });
     }
-    async function request(text,tone,cancel,chunk){
-      await ready.promise;
+    async function request(text,tone,cancel,chunk,{id:segmentId,utteranceId=segmentId}={}){
+      if(!validSegment(segmentId,utteranceId))throw Error('invalid speech segment');
       if(closed||cancel?.aborted)throw Error('cancelled');
       const seq=++id,job=Promise.withResolvers();
       job.chunk=chunk;
       job.cancel=error=>{
         if(!pending.delete(seq))return;
-        write(socket,{cancel:seq});
+        if(job.sent)write(socket,{cancel:seq});
         job.reject(error);
       };
       const abort=()=>job.cancel(Error('cancelled'));
       cancel?.addEventListener('abort',abort,{once:true});
       pending.set(seq,job);
-      write(socket,{id:seq,text,tone,call,stream:!!chunk});
-      try{return await job.promise;}
-      finally{cancel?.removeEventListener('abort',abort);}
+      try{
+        // A caller can leave while other companions are still warming the
+        // shared model. No request or cancel belongs on an unopened lease.
+        if(!capabilities)await Promise.race([ready.promise,job.promise]);
+        if(pending.has(seq)){
+          job.sent=true;
+          write(socket,{id:seq,text,tone,call,stream:!!chunk,segmentId,utteranceId});
+        }
+        return await job.promise;
+      }
+      finally{pending.delete(seq);cancel?.removeEventListener('abort',abort);}
     }
     signal?.addEventListener('abort',close,{once:true});
     connect();
     return {model,dynamicTone,ready:ready.promise,ended:ended.promise,close,get closed(){return closed;},
       setCalling(value){call=value;},
-      get stream(){return streaming?request:undefined;},
-      speak(text,tone,cancel){return request(text,tone,cancel);}};
+      get capabilities(){return capabilities;},
+      get stream(){return capabilities?.audioOutput==='clip-and-pcm24'?request:undefined;},
+      speak(text,tone,cancel,_language,segment){return request(text,tone,cancel,undefined,segment);}};
   };
 }

@@ -36,7 +36,7 @@ export function readCallSummary(value){
 
 // Retrieve from the same local index as QQ. Prefer explicit corrections, then
 // sample the whole batch. Only retrieval is sampled, never the review input.
-async function related(draft,batch,recall,signal,changes){
+async function related(draft,batch,recall,signal,changes,updated){
   if(!draft.notes.length)return [];
   const queries=new Set();
   for(const {user} of batch){
@@ -44,8 +44,8 @@ async function related(draft,batch,recall,signal,changes){
       queries.add(user);
     if(queries.size===4)break;
   }
-  const text=batch.map(t=>t.user).join(' ');
-  const width=Math.min(text.length,210),count=Math.min(6,Math.ceil(text.length/width));
+  const text=batch.map(t=>t.user).filter(Boolean).join(' ');
+  const width=Math.min(text.length,210),count=width?Math.min(6,Math.ceil(text.length/width)):0;
   for(let i=0;i<count;i++){
     const start=Math.round(i*(text.length-width)/Math.max(1,count-1));
     queries.add(text.slice(start,start+width));
@@ -55,6 +55,9 @@ async function related(draft,batch,recall,signal,changes){
     const note=draft.notes[ref-1];
     if(note?.text===text&&safe(text))selected.set(ref,{ref,text,pinned:!!note.pinned});
   };
+  // A retry must see the accepted updates, even if a short correction has
+  // too little vocabulary in common with the original call for retrieval.
+  for(const note of updated.slice(-20))include({ref:draft.notes.indexOf(note)+1,text:note.text});
   for(const q of queries){
     signal.throwIfAborted();
     const matches=await recall.search(draft,q,{explicit:true});
@@ -81,16 +84,20 @@ function insert(draft,{source,text,quote,before},at){
   return learn(draft,source,{notes:[{text,quote,replace}]},at,selected,'call')?draft.notes.at(-1):null;
 }
 
-export async function prepareCallReview({data,turns,at,recall,reviewCall,signal,policy=reviewPolicy}){
+export async function prepareCallReview({data,turns,at,recall,reviewCall,signal,policy=reviewPolicy,updated=[],excludedTurns}){
   // The foreground may pin, replace or delete a memory during model I/O.
   // Use a separate list and vector cache until the entire review succeeds.
   const index=data.vectorIndex;
   const draft={notes:[...data.notes],enabled:true,followUps:[],
     vectorIndex:index&&{version:index.version,rows:{...index.rows}}};
-  const changes=new Map();
-  let summary=null;
-  for(const batch of batches(turns,policy)){
-    const notes=await related(draft,batch,recall,signal,changes);
+  const changes=new Map(),origins=new Map();
+  let summary=null,offset=0;
+  for(const original of batches(turns,policy)){
+    // Keep the evidence numbering stable across a retry, but remove contested
+    // exchanges from both retrieval and the provider's input. Empty slots can
+    // never substantiate a quote, even if a provider repeats a previous answer.
+    const batch=excludedTurns?original.map((t,i)=>excludedTurns.has(offset+i+1)?{user:'',assistant:''}:t):original;
+    const notes=await related(draft,batch,recall,signal,changes,updated);
     signal.throwIfAborted();
     const result=await reviewCall({time:localTime(at),turns:batch,previous:summary?.text||'',notes,signal});
     signal.throwIfAborted();
@@ -102,7 +109,7 @@ export async function prepareCallReview({data,turns,at,recall,reviewCall,signal,
       if(!source||!safe(n.text)||!['fact','moment'].includes(n.kind)||!Number.isInteger(n.replace))continue;
       const before=originals.get(n.replace);
       if(n.replace&&!before)continue;
-      const edit={source,text:n.text,quote:n.quote,kind:n.kind,before};
+      const edit={source,turn:offset+n.turn,text:n.text,quote:n.quote,kind:n.kind,before};
       const inserted=insert(draft,edit,at);
       if(!inserted)continue;
       if(changes.has(before)){
@@ -113,12 +120,18 @@ export async function prepareCallReview({data,turns,at,recall,reviewCall,signal,
     }
     for(const follow of Array.isArray(result.followUps)?result.followUps:[]){
       const source=sourceOf(follow,batch);
-      if(source&&safe(follow.topic))learn(draft,source,{followUps:[follow]},at,[],'call');
+      if(!source||!safe(follow.topic))continue;
+      learn(draft,source,{followUps:[follow]},at,[],'call');
+      for(const item of draft.followUps)if(!origins.has(item))origins.set(item,{turn:offset+follow.turn,quote:follow.quote});
     }
+    offset+=batch.length;
   }
   if(!summary)throw new Error('empty call review');
-  if(changes.size)await recall.sync(draft);
-  return {summary,edits:[...changes.values()],followUps:draft.followUps,index:draft.vectorIndex};
+  if(changes.size&&!excludedTurns)await recall.sync(draft);
+  // These source positions only live for the duration of the proposal.
+  // mergeFollowUps writes the same v2 fields as before.
+  const followUps=draft.followUps.map(item=>({...item,...origins.get(item)}));
+  return {summary,edits:[...changes.values()],followUps,index:draft.vectorIndex};
 }
 
 // Run synchronously on the QQ write queue. The caller saves this whole copy

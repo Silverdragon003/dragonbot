@@ -88,3 +88,19 @@ export function speechGate(language='ja'){
   }
   return {push,atBoundary,rememberVoice,clear};
 }
+
+// A translation provider can ignore cancellation. Free the local rendering
+// queue on interruption, without treating a still-running speech engine as idle.
+export function waitForTranslation(translated,signal,graceMs){
+  if(signal.aborted)return;
+  return new Promise(resolve=>{
+    const finish=()=>{
+      clearTimeout(timer);
+      signal.removeEventListener('abort',finish);
+      resolve();
+    };
+    const timer=graceMs===undefined?undefined:setTimeout(finish,graceMs);
+    signal.addEventListener('abort',finish,{once:true});
+    translated.then(finish,finish);
+  });
+}
