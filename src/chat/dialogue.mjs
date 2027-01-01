@@ -27,7 +27,7 @@ function pictureSummary(response){
   const scene=response?.scene;
   return typeof scene==='string'&&!sensitive(scene)?scene.slice(0,180):'';
 }
-export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepCalls=false,voiceReplies,rvc,canConvert,captionModels=captionMenu(companion),ttsVoices=[],voiceChanges,silverVoice=null,frostVoice=null,sugarVoice=null,ask,count,summarize,reviewCall,judge,contextPolicy,search,exa,readExa,composeSearch,composeInvite,publishSources=()=>{},report,openStorage,readImages,recall=createRecall(),now=Date.now,pause=typingPause,onNativeMenu}){
+export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepCalls=false,voiceReplies,rvc,canConvert,captionModels=captionMenu(companion),ttsVoices=[],voiceChanges,silverVoice=null,frostVoice=null,sugarVoice=null,ask,count,summarize,reviewCall,judge,contextPolicy,search,exa,readExa,composeSearch,composeInvite,publishSources=()=>{},report,openStorage,readImages,readVoice,recall=createRecall(),now=Date.now,pause=typingPause,onNativeMenu}){
   const profiles=[silverVoice,frostVoice,sugarVoice];
   const translators=new Map(captionModels.filter(c=>c.translator).map(c=>[c.id,c.translator]));
   // Resolve old auto preferences without saving a permanent pin to this service.
@@ -38,22 +38,22 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
     prefs.captionModel=resolveCaption(prefs.captionModel);
     return prefs;
   }
-  let session=[],lastLinks=[],calls=0,tokens=0,handled=0,pending=0,queue=Promise.resolve(),lastWarning=0;
-  let lastHits=0,data,storage,fault=false,online=false,busy=false,serial=0,outbound;
+  let session=[],lastLinks=[],calls=0,tokens=0,handled=0,pending=0,queue=Promise.resolve();
+  let lastHits=0,data,storage,fault=false,online=false,busy=false,serial=0,outbound,listening;
   let bubbles=0,searches=0,exaCalls=0,webCalls=0,typing=null,generation=0;
-  const seen=new Set(),recent=[];
+  const seen=new Set();
   const pin=owner?'':String(randomInt(10000000,100000000));
   const memory=createContext({count,summarize,policy:contextPolicy,now});
   const editor=createMemoryEditor(contextPolicy);
   // Calls and the editor belong to the local profile. QQ is a separate
   // transport: a gateway reconnect must not invalidate an active call.
-  let privacyVersion=0,callQuestion=null,inviteDelivery;
+  let privacyVersion=0,callQuestion=null,inviteDelivery,cancelledThrough=0;
   const shortcutCopies=new WeakMap();
   let reviews=Promise.resolve(),reviewScope=new AbortController();
   let running=false,qqState,profileGeneration=0;
   const canCall=()=>running&&!!data&&!fault;
   const canChat=()=>online&&!!owner&&canCall();
-  let qqVoiceIssue='';
+  let qqVoiceIssue='',qqVoiceSource='';
   // Older vaults followed the call's Japanese voice. Each language can
   // keep following its own call setting or pin a different local speaker.
   const voiceLanguage=()=>data?.qqVoiceLanguage==='zh'?'zh':'ja';
@@ -64,7 +64,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
     // Do not speak with another voice if a pinned WAV is no longer installed.
     const qqVoiceId=choice==='@call'?callOptions(data,ttsVoices)[key]:
       acceptsCallOption(key,choice,ttsVoices)?choice:'';
-    return {qqTtsJa,qqTtsZh,qqVoiceLanguage,qqVoiceId};
+    return {qqTtsJa,qqTtsZh,qqVoiceLanguage,qqVoiceId,qqVoiceResident:data?.qqVoiceResident!==false};
   }
   const voiceReady=({qqVoiceId,qqVoiceLanguage}=qqVoices())=>
     !!qqVoiceId&&!!voiceReplies?.supports(qqVoiceId,qqVoiceLanguage);
@@ -72,7 +72,8 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
   const withCaption=()=>data?.qqVoiceCaption!==false;
   function syncSpeaker(){
     const prefs=qqVoices();
-    voiceReplies?.select(canChat()&&qqVoiceOn()&&voiceReady(prefs)?prefs.qqVoiceId:null,prefs.qqVoiceLanguage);
+    voiceReplies?.select(canChat()&&qqVoiceOn()&&voiceReady(prefs)?prefs.qqVoiceId:null,
+      prefs.qqVoiceLanguage,prefs.qqVoiceResident);
   }
   function refreshVoices(removed,routes=[]){
     voiceReplies?.refresh?.(routes);
@@ -392,21 +393,15 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
   // Local launches never send a QQ invitation.
   async function localCall(action){
     if(action==='end'){stopCall();return;}
-    const wake=action==='desktop-wake';
-    const desktop=wake||action==='desktop-voice'||action==='desktop-video';
+    const wake=action==='desktop-wake',pet=action==='desktop-pet';
+    const desktop=wake||pet||action==='desktop-voice'||action==='desktop-video';
     if((!desktop&&action!=='new')||!canCall()||!voice||voice.busy)return false;
     try{
-      await voice.invite(desktop?{desktop:true,video:action==='desktop-video',...(wake?{wake:true}:{})}:undefined);
+      await voice.invite(desktop?{desktop:true,video:action==='desktop-video',...(wake?{wake:true}:{}),...(pet?{pet:true}:{})}:undefined);
       return true;
     }catch{return false;}
   }
   async function writeInvite(video,signal){
-    // A flurry of /通话 requests may resend the existing link. Respect the
-    // model budget even though preparing a link itself is a local action.
-    const at=now();
-    while(recent.length&&at-recent[0]>60000)recent.shift();
-    if(recent.length>=12)return;
-    recent.push(at);
     calls++;
     const result=await composeInvite({video,signal});
     tokens+=result?.tokens||0;
@@ -431,7 +426,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
     // Do not hold up other private messages (including /挂断) while DNS propagates.
     const timer=msg?setTimeout(()=>{
       if(allowed()&&!lifetime?.aborted&&voice.phase==='opening')
-        notice=passive(copy?.waiting||'通话还在准备中，稍等一下。').catch(()=>{});
+        notice=passive('正在准备通话链接。发 /通话 状态 查看进度，发 /挂断 取消。').catch(()=>{});
     },4800):null;
     try{
       const opening=voice.invite({accelerated,video,...(preferred?{preferred}:{})});
@@ -498,17 +493,23 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
     tested=true;
     return sendInvite(null,generation,{accelerated,video});
   }
+  function callControlText(action){
+    callQuestion=null;
+    if(action==='status')return statusText();
+    return stopCall()?'挂啦。想聊天随时叫我。':'目前没有电话或邀请。';
+  }
   async function handleCall(msg,action,version,connection,{confirm=false,question,copy}={}){
     if(!voice||!canChat()||connection!==generation)return;
+    if(version<=cancelledThrough&&action!=='end'&&action!=='status')return;
     if(version!==serial&&action!=='end'&&!String(msg.content??'').trim().startsWith('/'))return;
     if(!save())return;
-    if(action==='end'){
-      await reply(msg,stopCall()?'挂啦。想聊天随时叫我。':'目前没有电话或邀请。',{version,connection});
-    }else if(action==='status'||(voice.busy&&(voice.desktop||voice.phase!=='ready'||confirm))){
+    if(action==='end'||action==='status'){
+      await reply(msg,callControlText(action),{version,connection});
+    }else if(voice.busy&&(voice.desktop||voice.phase!=='ready'||confirm)){
       await reply(msg,statusText(),{version,connection});
     }else if(confirm){
       const sent=await reply(msg,invitationQuestion(question,action==='video'),{version,connection});
-      if(sent&&version===serial&&generation===connection)
+      if(sent&&version>cancelledThrough&&version===serial&&generation===connection)
         callQuestion={action,copy,until:now()+120000};
     }else{
       const preferred=action.startsWith('live-zh-')?'live-zh':action.startsWith('zh-')?'hybrid-zh':undefined;
@@ -560,7 +561,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
       chatSource:companion.chatSource,callSource:companion.callSource,auxSource:companion.auxSource,localAsr:companion.localAsr,
       chatModel:chatLabel(companion),callAvailable:!!voice,...callPreferences(),...tuning(data),autoRecord:recordingMode(data?.autoRecord),
       ...rvcState(),
-      ...speech,qqVoice:qqVoiceOn(),qqVoiceCaption:withCaption(),qqVoiceReady:voiceReady(speech),qqVoiceIssue,qqVoicePhase:voiceReplies?.phase??'off',
+      ...speech,qqVoice:qqVoiceOn(),qqVoiceCaption:withCaption(),qqVoiceReady:voiceReady(speech),qqVoiceIssue,qqVoiceSource,qqVoicePhase:voiceReplies?.phase??'off',
       voiceChoice:effectiveVoice(data,...profiles),hasSilver:!!silverVoice,hasFrost:!!frostVoice,hasSugar:!!sugarVoice,
       result:data?.lastResult??'',...extra});
   }
@@ -598,7 +599,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
     if(pending||busy)return 'busy';
     const next={...data};
     const toggle=value===true?'开':value===false?'关':null;
-    if(['qqVoice','qqVoiceCaption','qqVoiceLanguage','qqTtsJa','qqTtsZh'].includes(name)){
+    if(['qqVoice','qqVoiceResident','qqVoiceCaption','qqVoiceLanguage','qqTtsJa','qqTtsZh'].includes(name)){
       const result=updateVoice(name,value);
       if(result==='ok')state('preferences');
       return result;
@@ -691,6 +692,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
   }
   function dropTransport(){
     cancelDelivery();
+    listening?.abort();
     lastLinks=[];online=false;
     generation++;
     serial++;
@@ -850,10 +852,6 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
     if(intent.keyword&&searchEngine(data)!=='exa'){
       await say('自选关键词需要 Exa。现在可以直接发 BV 号，或者用 /B站 动漫 这样的分区。');return state('online');
     }
-    const at=now();
-    while(recent.length&&at-recent[0]>60000)recent.shift();
-    if(recent.length>=12){await say('让我先喘一口气，过一分钟再刷吧。');return state('online');}
-    recent.push(at);
     lastLinks=[];publishSources([]);state('biliReading');
     const cursor=data.biliCursor??0;
     const watch=intent.kind==='watch';
@@ -900,12 +898,17 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
     if(!key)return null;
     return {text:r.out+'\n'+r.link.url,key,links,bili:r};
   }
+  function quotedMessage(msg){
+    // QQ puts the quoted message in msgElements on type 103.
+    return msg.msgType===103||msg.refMsgIdx||msg.messageReference||msg.message_reference;
+  }
   async function receive(msg,id,version,connection){
     if(outbound)await outbound;
+    const note=msg.attachments?.length===1?(await import('./qq-voice.mjs')).voiceAttachment(msg):null;
     if(connection!==generation||owner&&owner!==id)return;
-    const text=String(msg.content??'').trim();
+    let text=String(msg.content??'').trim();
     if(!owner){
-      if(text.replace(/\s/g,'')!=='绑定'+pin)return;
+      if(note||text.replace(/\s/g,'')!=='绑定'+pin)return;
       owner=id;
       setOwner(owner);
       load();
@@ -920,6 +923,27 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
     delay(data,now());
     const images=pictures(msg);
     const priorQuestion=callQuestion;callQuestion=null;
+    if(note){
+      const model=tuning(data).asrModel;
+      text='';
+      if(readVoice&&(note.voice_wav_url||note.url)){
+        state('thinking');
+        listening=new AbortController();
+        try{text=(await readVoice(note,{model,signal:listening.signal})).trim();}
+        catch{text='';}
+        finally{listening=null;}
+        if(connection!==generation)return;
+      }
+      qqVoiceSource=text?model:'unavailable';
+      if(!text&&typeof note.asr_refer_text==='string'){
+        text=note.asr_refer_text.trim();
+        if(text)qqVoiceSource='qq';
+      }
+      if(!text||/^[／/]/.test(text)){
+        await reply(msg,text?'指令请用文字或菜单发送。':'这条语音没听清，能再说一次或发文字吗？',{version,connection});
+        return state('online');
+      }
+    }
     if(hasCallLink(text)){
       await reply(msg,'这是私人通话链接，别转发哦。想重新接通，先发 /挂断，再发 /通话。',{version,connection});
       return state('online');
@@ -965,9 +989,8 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
       return state('online');
     }
     // Only the next verified owner message may accept a recent question.
-    // QQ puts the quoted message in msgElements on type 103.
-    const quoted=msg.msgType===103||msg.refMsgIdx||msg.messageReference||msg.message_reference;
-    if(!voice&&!images.length&&!quoted&&voiceCommand(text)){
+    const quoted=quotedMessage(msg);
+    if(!voice&&!note&&!images.length&&!quoted&&voiceCommand(text)){
       await reply(msg,'在电脑的「伙伴管理 → 模型与密钥」选订阅通话，或填入 OpenAI 通话密钥就能打电话。',{version,connection});
       state('online');return;
     }
@@ -981,9 +1004,9 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
     }
     const secret=looksSecret(text);
     const priorWeb=data.webMode;
-    const web=secret||text.length>6000?{}:webPlan(data,text,!!images.length,searches);
+    const web=note?{reason:'off'}:secret||text.length>6000?{}:webPlan(data,text,!!images.length,searches);
     if(bili&&priorWeb!==data.webMode)bili.changed({...data,webMode:priorWeb},data);
-    const video=bili&&!secret&&!images.length?biliIntent(text,web):null;
+    const video=bili&&!note&&!secret&&!images.length?biliIntent(text,web):null;
     if(video)return watchBili(msg,video,version,connection);
     if(web.repeat&&lastLinks.length){
       const cached=repeatSources(lastLinks);
@@ -993,6 +1016,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
     }
     let local=secret?'这条看起来含有密钥，我没有把它传给模型。请撤销已暴露的密钥。':
       text.length>6000?'消息有点长，分成几条再发给我吧。':
+      note?null:
       !text&&!images.length?'这条没收到可读的文字或图片。如果是表情包，试试从相册发原图。':
       text==='/人格'?introduction():
       text==='/上下文'?describeContext()+'\n按输入用量整理，保留最新的完整问答。发 /摘要 查看整理结果，/清空 会清除原话和摘要，保留长期记忆。':
@@ -1018,15 +1042,10 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
       return;
     }
     const ms=now();
-    while(recent.length&&ms-recent[0]>60000)recent.shift();
-    if(recent.length>=12){
-      if(ms-lastWarning>60000){lastWarning=ms;await reply(msg,'一分钟内已经收到 12 条提问，稍等一下再试。');}
-      return state('online');
-    }
-    recent.push(ms);
     lastLinks=[];
     const choice=images.length||web.direct||sensitive(text)?null:dueFollowUp(data,ms);
     const ctx=context(data,ms,'chat',choice);
+    if(note)ctx.voiceNote=true;
     if(qqVoiceOn()&&voiceReady()&&!voice?.busy&&!text.startsWith('/')&&!sensitive(text)&&!web.direct){
       ctx.qqVoice=true;
       ctx.qqVoiceLanguage=voiceLanguage();
@@ -1151,20 +1170,35 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
     delay(data,now());save();
     if(connection===generation)state('answered');
   }
+  function priorityControl(msg){
+    if((!pending&&!busy)||!voice||!canChat()||msg.attachments?.length||quotedMessage(msg))return;
+    const text=String(msg.content??'').trim();
+    if(!/^[／/]/.test(text))return;
+    const action=voiceCommand(text);
+    if(action==='end'||action==='status')return action;
+  }
   function handle(msg){
     if(qqState&&!online)return Promise.resolve();
     const id=msg?.author?.id??msg?.senderId,target=msg?.replyTarget;
     if(!id||msg.kind!=='c2c'||msg.author?.isBot||!msg.messageId||target?.scope!=='c2c'||
        target.targetId!==id||target.msgId!==msg.messageId||(owner&&owner!==id)||
-       seen.has(msg.messageId)||pending>=8)return Promise.resolve();
-    const version=++serial,connection=generation;
-    typing?.abort();
+       seen.has(msg.messageId))return Promise.resolve();
+    const control=priorityControl(msg);
+    if(!control&&pending>=8)return Promise.resolve();
+    const connection=generation;
     seen.add(msg.messageId);
     if(seen.size>500)seen.delete(seen.values().next().value);
+    const sendError=()=>{if(connection===generation)state('sendError');};
+    // Keep the chat queue and its in-flight transcription intact. A hangup
+    // also cancels older dial requests that have not reached handleCall yet.
+    if(control){
+      if(control==='end')cancelledThrough=serial;
+      return reply(msg,callControlText(control),{connection}).catch(sendError);
+    }
+    const version=++serial;
+    typing?.abort();
     pending++;
-    queue=queue.then(()=>receive(msg,id,version,connection)).catch(()=>{
-      if(connection===generation)state('sendError');
-    }).finally(()=>pending--);
+    queue=queue.then(()=>receive(msg,id,version,connection)).catch(sendError).finally(()=>pending--);
     return queue;
   }
   async function discover(id,ctx,live){

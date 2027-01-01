@@ -20,6 +20,7 @@ import {rvcCatalog,rvcMenu} from './calls/rvc-settings.mjs';
 import {canConvert} from './calls/live-vc-worker.mjs';
 import {asrAvailable,qwenAsr} from './calls/local-asr.mjs';
 import {hasModel,modelAvailability} from './calls/live-speech.mjs';
+import {sharedSpeech} from './calls/speech-ipc.mjs';
 import {changedRoutes,modelFor} from './calls/tts-models.mjs';
 import {styleMenu} from './calls/voice-styles.mjs';
 import {callRanges,captionMenu} from './calls/call-options.mjs';
@@ -44,7 +45,7 @@ delete process.env.OPENAI_API_KEY;
 const recall=createRecall();
 let bot, groups, endScan, configure, editMemory, localCall, localBili, disconnect, refreshRvc, active=false, memoryKey, testOnce=false, liveOnce=false;
 const sharedRoot=dataRoot();
-let folder=sharedRoot,pendingLogin,pendingChoices,confirmBinding=false,subscriptionCatalog;
+let folder=sharedRoot,pendingLogin,pendingChoices,confirmBinding=false,subscriptionCatalog,speech;
 let studio,native,phone,voiceLibrary,importVoice,reloadVoices,voiceChanges,voiceReplies,changeQQ,closing=false;
 const input=createInterface({input:process.stdin,terminal:false});
 const fatal=()=>{emit('failed');setTimeout(()=>process.exit(1),200);};
@@ -93,7 +94,7 @@ async function bind(){
   },{displayQrCodeToConsole:false});
 }
 function startProfile(login){
-  let scope,calls,uploadQQVoice;
+  let scope,calls,qqVoice;
   const exa=createExa();
   const bili=createBili({
     exa,model:job=>biliModel(key,job),
@@ -138,7 +139,8 @@ function startProfile(login){
   emit('callMenu',{ranges:callRanges,...styleMenu(menu,modelFor,voicePaths.breezeEmotion),captionModels:captionModels.map(({id,name,hint})=>({id,name,hint})),rvc:rvcMenu(rvc),
     engines:{models:modelAvailability(),ja:hasModel('ja'),zh:hasModel('zh'),
       asr:asrAvailable(),qwenAsr:asrAvailable(undefined,qwenAsr)}});
-  voiceReplies=createVoiceReplies({upload:(target,clip)=>uploadQQVoice(bot,target,clip),
+  voiceReplies=createVoiceReplies({upload:(target,clip)=>qqVoice.uploadQQVoice(bot,target,clip),
+    speech:speech?options=>speech({...options,call:false}):undefined,
     onPhase:phase=>emit('qqSpeech',{phase})});
   const dialogue=createDialogue({bili,voiceReplies,rvc,canConvert,captionModels,contextPolicy:contextPolicy(companion,subscriptionCatalog),ttsVoices:ttsOptions,voiceChanges,
     onNativeMenu:menu=>emit('nativeMenu',menu),
@@ -148,13 +150,13 @@ function startProfile(login){
       localAsr:companion.localAsr,localService:companion.callSource,
       describe:frameReader(forCall((payload,options)=>request(key,payload,options))),
       delegate:forCall(hooks.delegate),translate:companion.localAsr?undefined:forCall(hooks.translate),
-      phoneRoute:()=>phone.route(),prewarm:true,residentSpeech:voiceReplies,
+      phoneRoute:()=>phone.route(),prewarm:true,speech,residentSpeech:voiceReplies,
       companionName:companion.name,avatar:()=>loadAvatar(undefined,companion.avatar),
       ...(!companion.legacy?{artwork:()=>null}:{}),
       onStatus:(phase,url,local,expiresAt)=>{
       if(phase==='opening')native?.cancel();
       // Only the panel's private pipe receives the loopback capability.
-      if(local?.desktop)emit('liveStatus',{phase,desktop:true,video:local.video,...(local.wake?{wake:true}:{}),
+      if(local?.desktop)emit('liveStatus',{phase,desktop:true,video:local.video,...(local.wake?{wake:true}:{}),...(local.pet?{pet:true}:{}),
         ...(local.portUnavailable?{portUnavailable:true}:{}),...(url?{localUrl:url,expiresAt}:{})});
       else emit('liveStatus',{phase,...(local?.fixed?{fixed:true,phoneIssue:local.phoneIssue}:{}),
         ...(url?{matrix:matrixOf(url),expiresAt}:{})});
@@ -170,6 +172,7 @@ function startProfile(login){
       return openVault(folder,memoryKey,scope.app,scope.owner);
     },
     readImages:items=>readPictures(items,{token:()=>bot.api.getToken()}),
+    readVoice:(item,options)=>qqVoice.readVoiceAudio(item,{...options,token:()=>bot.api.getToken()}),
     ask:(hist,txt,context)=>answer(key,hist,txt,context),
     count:(hist,txt,context)=>countInput(key,hist,txt,context),
     summarize:(prior,turns)=>summarize(key,prior,turns),
@@ -220,7 +223,7 @@ function startProfile(login){
     try{
       const [{QQBot},voice]=await Promise.all([import('@tencent-connect/qqbot-nodejs'),import('./chat/qq-voice.mjs')]);
       if(!current())return;
-      uploadQQVoice=voice.uploadQQVoice;
+      qqVoice=voice;
       bot=new QQBot({appId:String(login.appId),appSecret:login.appSecret,markdownSupport:false});
       let online=false;
       const session=bot;
@@ -362,10 +365,11 @@ input.on('line',async line=>{
     if(item?.type==='bili'&&['login','cancel','logout','resume'].includes(item.action)){
       await localBili?.(item.action);return;
     }
-    if(item?.type==='call'&&['new','end','desktop-voice','desktop-video','desktop-wake'].includes(item.action)){
+    if(item?.type==='call'&&['new','end','desktop-voice','desktop-video','desktop-wake','desktop-pet'].includes(item.action)){
       const accepted=await localCall?.(item.action);
       if(!accepted&&item.action==='new')emit('inviteDeclined');
-      if(!accepted&&item.action.startsWith('desktop-'))emit('desktopDeclined',item.action==='desktop-wake'?{wake:true}:{});
+      if(!accepted&&item.action.startsWith('desktop-'))emit('desktopDeclined',
+        item.action==='desktop-wake'?{wake:true}:item.action==='desktop-pet'?{pet:true}:{});
       return;
     }
     if(item?.type!=='preference')return;
@@ -384,6 +388,7 @@ input.on('line',async line=>{
     voiceLibrary=openReferenceLibrary(sharedRoot,transcripts,voicePaths);
     voiceChanges=config.voiceChanges;
     installReferenceLibrary(voiceLibrary);
+    if(config.speechSession)speech=sharedSpeech(config.speechSession,()=>emit('speechHost'));
     confirmBinding=config.confirmBinding===true;
     if(config.openaiKey!==undefined)key=config.openaiKey;
     const sources=[companion.chatSource,companion.callSource,companion.auxSource];

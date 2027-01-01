@@ -37,6 +37,68 @@ function fixture(choose=()=>({out:'好呀'}),overrides={}){
     phase:p=>phase=p,get stops(){return stops;},get saved(){return saved;}};
 }
 
+test('a call shortcut can still get its greeting after twelve private chat turns',async()=>{
+  const f=fixture(undefined,{composeInvite:async()=>({callCopy:{greeting:'茶泡好啦。'}})});
+  for(let i=0;i<12;i++)await f.send('继续聊吧');
+  await f.send('/通话');
+  assert.equal(f.calls.length,1);
+  assert.match(f.messages.at(-1).content,/^茶泡好啦。/);
+});
+
+test('only verified plain call controls bypass a voice note and a full chat queue',async()=>{
+  const started=Promise.withResolvers(),transcript=Promise.withResolvers();
+  const f=fixture(undefined,{readVoice:async(_note,{signal})=>{
+    started.resolve(signal);
+    return transcript.promise;
+  }});
+  f.phase('active');
+  const first=f.send('',{attachments:[{content_type:'voice',url:'https://multimedia.nt.qq.com.cn/note'}]});
+  const signal=await started.promise;
+  const queued=Array.from({length:7},(_,i)=>f.send('第'+i+'条'));
+  try{
+    await f.send('/挂断',{author:{id:'other'}});
+    await f.send('/挂断',{msgType:103});
+    await f.send('/挂断',{attachments:[{content_type:'voice'}]});
+    await f.send('挂断视频通话');
+    assert.equal(f.stops,0);
+    await f.send('/通话 状态',{messageId:'status'});
+    await f.send('/挂断',{messageId:'end'});
+    await f.send('/挂断',{messageId:'end'});
+    assert.deepEqual(f.messages.map(m=>m.target.msgId),['status','end']);
+    assert.match(f.messages[0].content,/在听/);
+    assert.match(f.messages[1].content,/挂啦/);
+    assert.equal(f.stops,1);
+    assert.equal(signal.aborted,false);
+    assert.equal(f.questions.length,0);
+  }finally{
+    transcript.resolve('我刚刚去散步了');
+    await Promise.all([first,...queued]);
+  }
+  assert.equal(f.questions.length,8);
+  assert.equal(f.questions[0].text,'我刚刚去散步了');
+  assert.equal(f.questions[0].ctx.voiceNote,true);
+  assert.equal(f.messages[2].target.msgId,'qq1');
+});
+
+test('a hangup overtaking a queued call request cannot open a late invitation',async()=>{
+  const started=Promise.withResolvers(),answer=Promise.withResolvers();
+  const f=fixture(()=>{started.resolve();return answer.promise;});
+  const chat=f.send('你好');
+  await started.promise;
+  const dial=f.send('/通话');
+  const end=f.send('/挂断');
+  await flush();
+  try{
+    assert.equal(f.messages[0]?.target.msgId,'qq3');
+  }finally{
+    answer.resolve({out:'你好呀'});
+    await Promise.all([chat,dial,end]);
+  }
+  assert.equal(f.calls.length,0);
+  await f.send('/通话');
+  assert.equal(f.calls.length,1);
+});
+
 test('pasted named-tunnel links never enter chat, search, memory or another call',async()=>{
   const f=fixture();
   const url='https://voice.example.com/call/abcd/#'+'f'.repeat(48);
@@ -244,19 +306,25 @@ test('a refused dynamic invitation falls back to QR instructions only on its ori
   assert.doesNotMatch(sent[1].text,/https|趁茶还热/);
 });
 
-test('an opening notice uses its own line only for a slow tunnel, with the correct QQ anchor and deadline',async t=>{
+test('a slow tunnel shows local progress and a repeated request leaves the first invitation intact',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   const opening=Promise.withResolvers();
   const f=fixture(undefined,{composeInvite:async()=>({callCopy:{waiting:'等我把猫从键盘上抱走。',greeting:'好啦，换你跟我说话。'}})});
-  f.voice.invite=()=>{f.phase('opening');return opening.promise;};
+  f.voice.invite=options=>{f.calls.push(options);f.phase('opening');return opening.promise;};
   await f.send('/通话');
   t.mock.timers.tick(4799);assert.equal(f.messages.length,0);
   t.mock.timers.tick(1);await flush();
-  assert.equal(f.messages[0].content,'等我把猫从键盘上抱走。');
+  assert.equal(f.messages[0].content,'正在准备通话链接。发 /通话 状态 查看进度，发 /挂断 取消。');
+  await f.send('/通话');
+  assert.equal(f.calls.length,1);
+  assert.equal(f.questions.length,0);
+  assert.equal(f.stops,0);
+  assert.match(f.messages[1].content,/通话链接/);
   f.phase('ready');f.voice.inviteRemaining=23500;
   opening.resolve(link);await flush();
-  assert.equal(f.messages.length,2);assert.match(f.messages[1].content,/^好啦，换你跟我说话。\n.*还剩 24 秒/);
-  assert.deepEqual(f.messages.map(m=>[m.seq,m.target.msgId]),[[1,'qq1'],[2,'qq1']]);
+  assert.equal(f.messages.length,3);assert.match(f.messages[2].content,/^好啦，换你跟我说话。\n.*还剩 24 秒/);
+  assert.ok(f.messages[2].content.endsWith(link));
+  assert.deepEqual(f.messages.map(m=>[m.seq,m.target.msgId]),[[1,'qq1'],[1,'qq2'],[2,'qq1']]);
 });
 
 test('a slow writer cannot block cancellation, race a newer invitation or post after a disconnect',async()=>{
