@@ -3,24 +3,10 @@
 import {closeSync,fstatSync,lstatSync,mkdirSync,openSync,readSync,realpathSync,rmdirSync,unlinkSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {extname,isAbsolute,join,resolve} from 'node:path';
-import {createCipheriv,createDecipheriv,createHash,randomBytes} from 'node:crypto';
+import {createCipheriv,createDecipheriv,randomBytes} from 'node:crypto';
 import {managedRoot} from './paths.mjs';
-
-export function checkImport(ok,code='file'){
-  if(!ok)throw new ImportIssue(code);
-}
-class ImportIssue extends Error {}
-export function importFailure(err){
-  return {result:err instanceof ImportIssue?err.message:'file'};
-}
-export const fingerprint=(...parts)=>{
-  const hash=createHash('sha256');
-  for(const part of parts){
-    const bytes=Buffer.isBuffer(part)?part:Buffer.from(JSON.stringify(part));
-    hash.update(String(bytes.length)+':').update(bytes);
-  }
-  return hash.digest('hex');
-};
+import {checkImport} from '../core/memory/transfer.mjs';
+export {checkImport,importFailure,fingerprint} from '../core/memory/transfer.mjs';
 
 // Browser uploads never supply paths. The parent owns the temporary folder;
 // an interrupted import leaves only ciphertext. Its one-use key travels on

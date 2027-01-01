@@ -17,6 +17,8 @@
     "test:full": "node scripts/setup-memory.mjs --check && npm test",
     "doctor": "node scripts/doctor.mjs",
     "update": "\"更新 DragonBot.cmd\"",
+    "test:core": "node --test \"tests/core/*.test.mjs\"",
+    "check:core": "node scripts/check-core.mjs",
     "check": "node scripts/source.mjs && npm test",
     "pack:source": "node scripts/source.mjs --zip"
   },

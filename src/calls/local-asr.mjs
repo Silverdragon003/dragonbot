@@ -1,3 +1,4 @@
+import {localSession as localInput} from '../../core/sessions/local-input.mjs';
 import {fork} from 'node:child_process';
 import {statSync} from 'node:fs';
 import {join} from 'node:path';
@@ -84,46 +85,12 @@ export function startAsr({signal,dir=asrRoot,model=senseAsr,senseLanguage=defaul
   }};
 }
 
-// Exactly one decoder per answered call. Sequence and grouping are part of
-// the authenticated data. Long stretches of speech produce one user turn.
-export function localSession({recognizer,hybrid,sight,remember,signal,onClosed,now=Date.now,timing=false}){
-  let busy=false,closed=false,last=0,group=0,draft='',begin=0,prior=0;
-  const start=now();
-  function close(){
-    if(closed)return;
-    closed=true;draft='';
-    recognizer.close();
-    const turns=remember?hybrid.resume():[];
-    hybrid.stop();
-    onClosed({graceful:true,turns});
-  }
-  async function hear({seq,phrase,more,packet},box){
-    if(closed||signal.aborted||busy||!Number.isSafeInteger(seq)||seq<=last||
-       !Number.isSafeInteger(phrase)||phrase<1||phrase>seq||typeof more!=='boolean')return false;
-    busy=true;
-    let pcm;
-    try{
-      pcm=await box.openAudio(packet,'mic:'+seq+':'+phrase+':'+Number(more));
-      if(!pcm||closed||signal.aborted)return false;
-      const end=Math.max(prior+1,now()-start);
-      if(phrase!==group||seq!==last+1||end-prior>23000){
-        draft='';group=phrase;begin=Math.max(0,end-Math.round(pcm.length/32));
-      }
-      last=seq;prior=end;
-      // Only the final packet contributes to the latency after speech ends.
-      const measure=timing&&!more?{seq,at:performance.now()}:null;
-      const words=await recognizer.recognize(pcm);
-      if(measure)measure.asrMs=performance.now()-measure.at;
-      if(closed||signal.aborted)return false;
-      draft=(draft+words).slice(0,1301);
-      if(!more){
-        if(draft)hybrid.listen({type:'session.input_transcript.delta',event_id:'mic_'+seq,
-          start_ms:begin,end_ms:end,delta:draft,...(measure?{measure}:{})});
-        draft='';group=0;
-      }
-      return true;
-    }catch{return false;}
-    finally{pcm?.fill(0);busy=false;}
-  }
-  return {sight,hear,close,get closed(){return closed||recognizer.closed;}};
+// The transport authenticates framing metadata. The session never sees the
+// encryption key, packet contents or worker protocol.
+export function localSession(options){
+  const session=localInput(options);
+  return {close:session.close,sight:session.sight,get closed(){return session.closed;},
+    hear({seq,phrase,more,packet},box){
+      return session.hear({seq,phrase,more},()=>box.openAudio(packet,'mic:'+seq+':'+phrase+':'+Number(more)));
+    }};
 }

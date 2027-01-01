@@ -28,9 +28,9 @@ import {callRanges,captionMenu} from './calls/call-options.mjs';
 import { createDialogue } from './chat/dialogue.mjs';
 import { createExa } from './search/exa.mjs';
 import { answer,searchWeb,readExa,composeSearch,composeInvite,countInput,summarize,reviewCall,chatInstructions } from './chat/model.mjs';
-import { sendQQ } from './chat/replies.mjs';
+import {createQQ} from '../plugins/qq/plugin.mjs';
+import {createQQBinding} from '../plugins/qq/binding.mjs';
 import {createVoiceReplies} from './chat/voice-reply.mjs';
-import { readPictures } from './chat/vision.mjs';
 import { createRecall } from './memory/recall.mjs';
 import { companionScope,openVault } from './memory/vault.mjs';
 import { mkdirSync } from 'node:fs';
@@ -45,10 +45,10 @@ let offlineOnly=false,activity,inflight=0,openingOwner;
 delete process.env.OPENAI_API_KEY;
 const recall=createRecall();
 let registerBili,scheduler;
-let bot, endScan, configure, editMemory, localCall, localBili, disconnect, refreshRvc, active=false, memoryKey, testOnce=false, liveOnce=false;
+let qq,configure,editMemory,localCall,localBili,disconnect,refreshRvc,active=false,memoryKey,testOnce=false,liveOnce=false;
 const sharedRoot=dataRoot();
-let folder=sharedRoot,pendingLogin,pendingChoices,confirmBinding=false,subscriptionCatalog,speech;
-let studio,native,phone,voiceLibrary,importVoice,reloadVoices,voiceChanges,voiceReplies,changeQQ,closing=false;
+let folder=sharedRoot,subscriptionCatalog,speech,qqDisabled=false;
+let studio,native,phone,voiceLibrary,importVoice,reloadVoices,voiceChanges,voiceReplies,closing=false;
 const input=createInterface({input:process.stdin,terminal:false});
 const fatal=()=>{emit('failed');setTimeout(()=>process.exit(1),200);};
 process.stdout.on('error',()=>process.exit(0));
@@ -58,45 +58,10 @@ function matrixOf(link){
   const qr=new QRCode(-1,levels.M);qr.addData(link);qr.make();
   return qr.modules.map(row=>row.map(v=>v?'1':'0').join(''));
 }
-function showQR(link){
-  if(new URL(link).origin!=='https://q.qq.com')throw new Error('Unexpected QR host');
-  emit('qr',{matrix:matrixOf(link)});
-}
-function offerBinding(login){
-  pendingLogin=login;
-  pendingChoices=null;
-  emit('binding',{login});
-}
-async function bind(){
-  const {startQrConnect}=await import('@tencent-connect/qqbot-connector');
-  if(closing)return;
-  endScan=startQrConnect({
-    onQrDisplayed:showQR, onQrExpired:()=>emit('refresh'),
-    onSuccess:items=>{
-      const choices=new Map();
-      for(const item of items??[]){
-        const appId=String(item?.appId??'');
-        if(!/^[a-zA-Z0-9_-]{1,64}$/.test(appId)||!item?.appSecret)continue;
-        choices.set(appId,{appId,appSecret:item.appSecret,userOpenid:item.userOpenid||''});
-      }
-      if(!choices.size)return emit('badScan');
-      if(confirmBinding&&choices.size>1){
-        pendingChoices=choices;
-        return emit('chooseBot',{apps:[...choices.keys()]});
-      }
-      const login=choices.values().next().value;
-      if(confirmBinding){
-        offerBinding(login);
-      }else{
-        emit('vault',{login});
-        startProfile(login);
-      }
-    },
-    onFailure:()=>emit('badScan')
-  },{displayQrCodeToConsole:false});
-}
+const binding=createQQBinding({emit,matrixOf,onLogin:startProfile});
 function startProfile(login,rehearsal=false){
-  let scope,calls,qqVoice;
+  let scope,calls;
+  if(login&&!offlineOnly&&!qqDisabled)qq=createQQ({login,emit});
   const exa=createExa();
   const discovery=registerBili&&(context=>registerBili({
     exa,legacy:companion.legacy,privateInstructions:chatInstructions,context,
@@ -142,7 +107,7 @@ function startProfile(login,rehearsal=false){
   emit('callMenu',{ranges:callRanges,...styleMenu(menu,modelFor,voicePaths.breezeEmotion),captionModels:captionModels.map(({id,name,hint})=>({id,name,hint})),rvc:rvcMenu(rvc),
     engines:{models:modelAvailability(),ja:hasModel('ja'),zh:hasModel('zh'),
       asr:asrAvailable(),qwenAsr:asrAvailable(undefined,qwenAsr)}});
-  voiceReplies=createVoiceReplies({upload:(target,clip)=>qqVoice.uploadQQVoice(bot,target,clip),
+  voiceReplies=createVoiceReplies({upload:qq?.upload,
     speech:speech?options=>speech({...options,call:false}):undefined,
     onPhase:phase=>emit('qqSpeech',{phase})});
   const dialogue=createDialogue({rehearsal,discovery,scheduler,voiceReplies,rvc,canConvert,captionModels,contextPolicy:contextPolicy(companion,subscriptionCatalog),ttsVoices:ttsOptions,voiceChanges,
@@ -165,8 +130,7 @@ function startProfile(login,rehearsal=false){
       else emit('liveStatus',{phase,...caller,...(local?.fixed?{fixed:true,phoneIssue:local.phoneIssue}:{}),
         ...(url?{matrix:matrixOf(url),expiresAt,...(managedRoot?{phoneUrl:url}:{})}:{})});
     }}),
-    setOwner:id=>{login.userOpenid=id;emit('vault',{login});},
-    send:(target,txt,seq)=>sendQQ(bot,target,txt,seq),
+    setOwner:qq?.setOwner,send:qq?.send,
     openReceipts:()=>openReceipts(folder,memoryKey,scope.app,scope.owner),
     openStorage:id=>{
       // With PIN pairing this runs only after the owner has been verified.
@@ -176,8 +140,7 @@ function startProfile(login,rehearsal=false){
       void phone.handle({action:'read'});
       return openVault(folder,memoryKey,scope.app,scope.owner);
     },
-    readImages:items=>readPictures(items,{token:()=>bot.api.getToken()}),
-    readVoice:(item,options)=>qqVoice.readVoiceAudio(item,{...options,token:()=>bot.api.getToken()}),
+    readImages:qq?.readImages,readVoice:qq?.readVoice,
     ask:(hist,txt,context)=>answer(key,hist,txt,context),
     count:(hist,txt,context)=>countInput(key,hist,txt,context),
     summarize:(prior,turns)=>summarize(key,prior,turns),
@@ -209,51 +172,9 @@ function startProfile(login,rehearsal=false){
       void dialogue.tick({test:true});
     }
   }
-  if(!login||offlineOnly){
-    dialogue.localReady(login?'paused':'unbound');
-    if(managedRoot)emit('workerReady',{offline:offlineOnly});
-    return;
-  }
-
-  // No QQ imports, connection or QR request on the local-only path. Even
-  // when QQ is configured, its gateway is never a prerequisite for Live.
-  let transport=0;
-  const offline=reason=>login.userOpenid?dialogue.localReady(reason):emit(reason);
-  async function setQQ(enabled){
-    const epoch=++transport;
-    const current=()=>!closing&&epoch===transport;
-    const old=bot;
-    bot=undefined;
-    old?.stop();
-    if(!enabled)return offline('paused');
-    offline('connecting');
-    try{
-      const [{QQBot},voice]=await Promise.all([import('@tencent-connect/qqbot-nodejs'),import('./chat/qq-voice.mjs')]);
-      if(!current())return;
-      qqVoice=voice;
-      bot=new QQBot({appId:String(login.appId),appSecret:login.appSecret,markdownSupport:false});
-      let online=false;
-      const ready=()=>{if(current()){online=true;connected();}};
-      bot.on('ready',ready);
-      bot.on('resumed',ready);
-      bot.on('disconnected',ev=>{
-        if(!current())return;
-        online=false;
-        offline(ev?.willReconnect?'retry':'disconnected');
-      });
-      bot.on('error',()=>{if(current()&&!online)offline('retry');});
-      bot.on('message',(_ctx,msg)=>{if(current()&&online)return dialogue.handle(msg);});
-      await bot.start();
-    }catch(e){
-      if(current()){
-        transport++;
-        offline(e?.code==='GATEWAY_FATAL_CLOSE'?'blocked':'badLogin');
-      }
-    }
-  }
-  changeQQ=enabled=>{if(login.userOpenid)void setQQ(enabled);};
-  void setQQ(login.paused!==true);
-  if(managedRoot)emit('workerReady',{offline:false});
+  if(qq)qq.start({ready:connected,handle:dialogue.handle,localReady:dialogue.localReady});
+  else dialogue.localReady(login?'paused':'unbound');
+  if(managedRoot)emit('workerReady',{offline:offlineOnly});
 }
 input.on('line',async line=>{
   if(closing)return;
@@ -288,22 +209,9 @@ async function processLine(line){
         return respond('unavailable');
       if(offlineOnly&&item.type==='memory'&&item.kind)return respond('unavailable');
     }
-    if(item?.type==='selectBot'&&pendingChoices){
-      const login=pendingChoices.get(item.appId);
-      if(login)offerBinding(login);
-      return;
-    }
-    if(item?.type==='confirmBinding'&&pendingLogin){
-      const login=pendingLogin;
-      pendingLogin=null;
-      if(item.accepted===true)startProfile(login);
-      return;
-    }
+    if(binding.command(item))return;
     if(item?.type==='qqConnection'&&typeof item.enabled==='boolean'){
-      if(!changeQQ||offlineOnly)return respond('unavailable');
-      changeQQ?.(item.enabled);
-      respond('ok');
-      return;
+      return respond(qq?.setEnabled(item.enabled)?'ok':'unavailable');
     }
     if(item?.type==='memory'){
       if(!Number.isSafeInteger(item.request)||item.request<1)return;
@@ -403,11 +311,11 @@ async function processLine(line){
        login&&login.paused!==true||login?.appSecret||config.openaiKey||config.deepseekKey||config.customKey||config.speechSession))
       return emit('invalidProfile');
   }
+  qqDisabled=config.plugins?.qq===false;
+  if(qqDisabled&&(config.scan||config.scanOnly))return emit('badScan');
   // A disposable QR helper never opens a vault or starts a QQ gateway.
   if(managedRoot&&config.scanOnly===true){
-    confirmBinding=true;
-    try{await bind();}catch{emit('badScan');}
-    return;
+    return binding.start({scanOnly:true});
   }
 
   try{
@@ -418,7 +326,6 @@ async function processLine(line){
     voiceChanges=config.voiceChanges;
     installReferenceLibrary(voiceLibrary);
     if(config.speechSession)speech=sharedSpeech(config.speechSession,()=>emit('speechHost'));
-    confirmBinding=config.confirmBinding===true;
     if(config.openaiKey!==undefined)key=config.openaiKey;
     const sources=[companion.chatSource,companion.callSource,companion.auxSource];
     if(!sources.includes('api'))key=undefined;
@@ -451,7 +358,7 @@ async function processLine(line){
   if(closing)return;
   const rehearsal=!!managedRoot&&offlineOnly&&config.rehearsal===true;
   if(config.scan===true){
-    try{await bind();}catch{emit('badScan');}
+    await binding.start({confirmBinding:config.confirmBinding});
   }else if(!login)startProfile(null,rehearsal);
   else if(login.appId&&(offlineOnly||login.appSecret)&&login.userOpenid)startProfile(login,rehearsal);
   else emit('badVault');
@@ -461,7 +368,7 @@ function finish(){
   phone?.cancel();
   native?.close();
   studio?.close();
-  disconnect?.();endScan?.();bot?.stop();
+  binding.close();qq?.close();disconnect?.();
   // Give the live sideband a brief chance to flush session.close.
   if([companion.chatSource,companion.callSource,companion.auxSource].includes('subscription')){
     setTimeout(()=>void closeSubscriptions().finally(()=>process.exit(0)),350);

@@ -1,6 +1,8 @@
 import {setTimeout as wait} from 'node:timers/promises';
+import {maxParts} from '../../plugins/qq/message.mjs';
+export {sendQQ} from '../../plugins/qq/message.mjs';
 
-const maxChars=1500, maxParts=3;
+const maxChars=1500;
 const graphemes=new Intl.Segmenter('zh',{granularity:'grapheme'});
 const overflow='\n（回复过长，请发“继续”。）';
 
@@ -77,19 +79,4 @@ export function pauseMs(text,late=false,random=Math.random){
 export async function typingPause(ms,signal){
   try{await wait(ms,undefined,{signal});}
   catch(e){if(e.name!=='AbortError')throw e;}
-}
-
-// The same incoming message anchors all parts. Use a different explicit
-// sequence on each part. Never fall back to a proactive push after a failure.
-export async function sendQQ(bot,target,content,sequence){
-  if(target.msgId){
-    if(!Number.isInteger(sequence)||sequence<1||sequence>maxParts)throw new Error('invalid sequence');
-    const receipt=await bot.send({target,msgType:0,content,extra:{msg_seq:sequence}});
-    if(!receipt?.id)throw new Error('unconfirmed reply');
-    return receipt;
-  }
-  if(sequence!==undefined)throw new Error('reply without anchor');
-  const receipt=await bot.sendText(target,content);
-  if(!receipt?.id)throw new Error('unconfirmed push');
-  return receipt;
 }

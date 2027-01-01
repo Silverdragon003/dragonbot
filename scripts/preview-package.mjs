@@ -24,7 +24,7 @@ const desktopFiles=new Set(['scripts/desktop.mjs','scripts/call-fixture.mjs','sc
   'scripts/check-desktop-media.mjs','docs/3.0-桌面预览.md']);
 function selected(path,kind){
   if(kind==='container'&&path.endsWith('.ps1'))return false;
-  if(/^(assets|prompts|skills|src|voice|web\/(?:call|studio))\//.test(path)||shared.has(path))return true;
+  if(/^(assets|core|plugins|prompts|skills|src|voice|web\/(?:call|studio))\//.test(path)||shared.has(path))return true;
   if(kind!=='container'&&path==='desktop/shortcuts.ps1')return true;
   return kind==='desktop'&&(path.startsWith('desktop/electron/')||desktopFiles.has(path));
 }
@@ -36,7 +36,7 @@ export function payload(kind,source,assets){
     if(!assets.get(path)?.length)throw Error('缺少管理页面文件 '+path);
     files.set('web/manage/dist/'+path,assets.get(path));
   }
-  for(const file of ['scripts/dragonbot.mjs','scripts/check-headless.mjs','src/bridge.mjs',
+  for(const file of ['scripts/dragonbot.mjs','scripts/check-headless.mjs','src/bridge.mjs','core/index.mjs',
     'assets/voices/iro.wav','assets/voices/whale.wav','docs/THIRD_PARTY_NOTICES.md','docs/3.0-跨平台.md',
     ...(kind==='desktop'?['desktop/electron/main.mjs','desktop/electron/package-lock.json']:[])]){
     if(!files.has(file))throw Error('预览包缺少 '+file);

@@ -1,4 +1,6 @@
 import http from 'node:http';
+import {createSpeechSession} from '../../core/sessions/route.mjs';
+import {createCallReceipts} from '../../core/sessions/receipts.mjs';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {localRoot} from '../paths.mjs';
@@ -41,8 +43,7 @@ export const inviteText=(url,{greeting,autoCamera=true,remaining=invitationMs}={
   const left=hours===24?'1 天':[hours&&hours+' 小时',mins&&mins+' 分钟',seconds%60&&seconds%60+' 秒'].filter(Boolean).join(' ');
   return [invitationLine(greeting),button+' · 还剩 '+left+' · 请勿转发',url].filter(Boolean).join('\n');
 };
-// Also cover a custom hostname, including a previously configured domain.
-export const hasCallLink=s=>/\b[a-z0-9-]+\.trycloudflare\.com\b|\/(?:#|%23)[a-f0-9]{48}/i.test(s);
+export {hasCallLink} from '../../core/sessions/invitation.mjs';
 export {voiceCommand} from './call-skill.mjs';
 
 function loadArtwork(){
@@ -139,17 +140,7 @@ export function createCalls({key,subscription=false,readContext,callDefaults=()=
   if(localAsr&&!subscription&&(!['api','deepseek','custom'].includes(localService)||typeof describe!=='function'))
     throw Error('Local ASR requires a configured speech and vision route');
   let current=null,lastAttempt=-Infinity;
-  // Provider shutdown is asynchronous (Live waits up to 8.5s for
-  // session.closed). Track its final handoff independently of the listener
-  // so a new invitation never has to wait for the previous transcript.
-  const settling=new Set();
-  function finishReceipt(receipt){
-    if(receipt.closed)return false;
-    receipt.closed=true;
-    clearTimeout(receipt.timer);
-    settling.delete(receipt);
-    return true;
-  }
+  const receipts=createCallReceipts({commit:onCommit});
   const active=c=>c===current&&!c.abort.signal.aborted;
   function suggestedRecording(){
     try{return recordingMode(recordingDefault());}catch{return 'off';}
@@ -216,18 +207,10 @@ export function createCalls({key,subscription=false,readContext,callDefaults=()=
       phase==='ready'?c.deadline:undefined);
   }
   function stop(reason='ended',discard=false){
-    if(discard)for(const receipt of settling)finishReceipt(receipt);
+    if(discard)receipts.discard();
     const c=current;
     if(!c)return false;
-    c.discard=discard;
-    const receipt=c.receipt;
-    if(!discard&&c.lastBeat&&receipt?.remember&&!receipt.closed){
-      settling.add(receipt);
-      // A broken adapter must neither block retirement forever nor commit
-      // a late transcript after the host has already been told it is idle.
-      receipt.timer=setTimeout(()=>finishReceipt(receipt),10000);
-      receipt.timer.unref?.();
-    }
+    c.receipt?.release(discard);
     status(c,reason);
     current=null;
     clearInterval(c.timer);
@@ -527,23 +510,21 @@ export function createCalls({key,subscription=false,readContext,callDefaults=()=
       const sight=localAsr?subscriptionSight({append:async()=>{},describe,signal:c.abort.signal,now,sightTiming:c.sightTiming}):null;
       const subscriptionPhone=localAsr&&subscription?createPhoneSession(c.abort.signal):null;
       if(language){
-        // The client advertises playback support, never user preferences.
-        const streaming=!converted&&usePcm(c.voice,c.audioStreaming,language,data);
         if(converted){
           c.vcPub=data.pub;
           attachConverter(c);
-        }else c.hybrid=direct?liveConversation({language,streaming,voice:c.voice,signal:c.abort.signal,translate:translateCaption,remember,reactions,faces:c.faces,duration:c.duration}):
-          makeConversation({language,streaming,voice:c.voice,signal:c.abort.signal,remember,
-            delegate:subscriptionPhone?args=>delegate({...args,subscriptionPhone}):delegate,
-            ...(localAsr?{sight,modelStreaming:c.modelStreaming,settleMs:40,faces:c.faces,fullContext:true,resetThread:subscriptionPhone?.reset}:{}),
-            duration:c.duration,topics:c.topics,topicContext:context});
+        }else c.hybrid=createSpeechSession({
+          route:direct?'transcript':localAsr?'local':'delegate',language,voice:c.voice,
+          preferences:{audioStreaming:c.audioStreaming,modelStreaming:c.modelStreaming},
+          client:data,signal:c.abort.signal,remember,reactions,faces:c.faces,duration:c.duration,
+          translate:translateCaption,topics:c.topics,context,sight,resetThread:subscriptionPhone?.reset,
+          delegate:subscriptionPhone?args=>delegate({...args,subscriptionPhone}):delegate
+        },{audio:{usePcm},textSession:makeConversation,transcriptSession:liveConversation});
       }
-      const receipt=c.receipt={remember};
-      const onClosed=({graceful,turns})=>{
-        if(!finishReceipt(receipt))return;
+      const receipt=c.receipt=receipts.open(context,remember);
+      const onClosed=result=>receipt.finish(result,graceful=>{
         if(active(c))stop(graceful?'ended':'failed');
-        if(!c.discard&&c.lastBeat&&remember&&graceful&&turns?.length)onCommit(turns,context);
-      };
+      });
       if(localAsr){
         try{
           const engine=warmListener(c);
@@ -563,6 +544,7 @@ export function createCalls({key,subscription=false,readContext,callDefaults=()=
         if(active(c))stop('ended');
         return;
       }
+      receipt.connect();
       c.lastBeat=now();
       c.deadline=c.lastBeat+c.duration;
       // A stale invitation can only lose automatic recording. Never silently
@@ -697,7 +679,7 @@ export function createCalls({key,subscription=false,readContext,callDefaults=()=
     }
   }
   return {invite,stop,refreshInvitation,
-    get settling(){return settling.size>0;},
+    get settling(){return receipts.settling;},
     // The QQ delivery can follow this invitation's lifetime without holding
     // a second copy of the one-time link in its own cache.
     get inviteSignal(){return current?.abort.signal;},

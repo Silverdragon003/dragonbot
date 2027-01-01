@@ -12,7 +12,7 @@ const allowedRoots = new Set([
   'package.json', 'package-lock.json', '安装环境.cmd', '启动 DragonBot.cmd', '更新 DragonBot.cmd'
 ]);
 const allowedFolders = new Set([
-  'assets', 'desktop', 'docs', 'prompts', 'scripts', 'skills', 'src', 'tests', 'voice', 'web'
+  'assets', 'core', 'desktop', 'docs', 'plugins', 'prompts', 'scripts', 'sdk', 'skills', 'src', 'tests', 'voice', 'web'
 ]);
 // Only these reviewed assets may leave the machine. A private replacement
 // with the same filename must not silently end up in the archive.
@@ -32,7 +32,7 @@ export function checkPath(path) {
   if (!allowedFolders.has(parts[0]) || parts.length < 2 ||
       parts.some(p => !/^[\p{L}\p{N}_-][\p{L}\p{N}_. -]*$/u.test(p) ||
         /^(?:node_modules|local|dist|__pycache__|cache|logs|models|data|recordings)$/i.test(p)) ||
-      !(assets.has(path) || path === 'src/memory/engine/BGE-LICENSE.txt' ||
+      !(assets.has(path) || path === 'core/package.json' || /^(?:core|sdk)\/[\w\/-]+\.d\.mts$/.test(path) || path === 'src/memory/engine/BGE-LICENSE.txt' ||
         path === 'scripts/container/Dockerfile' || path === 'voice/style-presets.json' || path === 'scripts/source-files.json' || /^scripts\/setup\/(?:models\.json|asr-lock\.json|pypi-files\.json|requirements-(?:zh|ja|breeze)\.txt)$/.test(path) ||
         /^(?:src\/memory\/engine|desktop\/electron)\/package(?:-lock)?\.json$/.test(path) ||
         /^web\/manage\/(?:package(?:-lock)?\.json|tsconfig\.json|[a-zA-Z0-9_/-]+\.tsx?)$/.test(path) ||

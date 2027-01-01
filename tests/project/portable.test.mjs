@@ -185,7 +185,8 @@ test('Portable Breeze can initialize the Windows torch cache without inheriting 
   mkdirSync(join(root,'runtime'));
   writeFileSync(join(root,'runtime','portable.json'),'{"format":1,"edition":"full"}');
   for(const path of ['src/paths.mjs','src/calls/live-speech.mjs','src/calls/tts-models.mjs',
-    'src/calls/tts-adapters.mjs','src/calls/voice-contract.mjs',
+    'src/calls/tts-adapters.mjs','src/calls/voice-contract.mjs','core/audio/voice-contract.mjs',
+    'core/memory/transfer.mjs','core/memory/guards.mjs',
     'src/calls/voice-styles.mjs','src/desktop-import.mjs','src/memory/guards.mjs','voice/style-presets.json']){
     mkdirSync(dirname(join(root,path)),{recursive:true});
     copyFileSync(join(projectRoot,path),join(root,path));

@@ -1,32 +1,18 @@
-import {randomInt,randomUUID} from 'node:crypto';
+import {randomUUID} from 'node:crypto';
 import {fault,launchBridge} from './worker.mjs';
 import {catalog,lookupModels} from './catalog.mjs';
+import {createPinVerifier,openBot} from '../../plugins/qq/binding.mjs';
+import {validApp,validLogin} from '../../plugins/qq/message.mjs';
 
-const botId=id=>typeof id==='string'&&/^[a-zA-Z0-9_-]{1,64}$/.test(id);
-const ownerId=id=>typeof id==='string'&&/^[A-Za-z0-9_-]{1,256}$/.test(id);
 const matrix=m=>Array.isArray(m)&&m.length>0&&m.length<=177&&
   m.every(row=>typeof row==='string'&&row.length===m.length&&/^[01]+$/.test(row));
 const known=new Set(['duplicateBot','invalid','conflict','busy','calling','locked','missing','expired',
   'unavailable','pauseRequired','badLogin','badScan','closed','offline','stale','failed']);
 const reason=e=>known.has(e?.code)?e.code:'failed';
 
-async function openVerifier({appId,appSecret}){
-  const {QQBot}=await import('@tencent-connect/qqbot-nodejs');
-  return new QQBot({appId,appSecret,markdownSupport:false});
-}
-
-function verifiedUser(msg,pin){
-  const id=msg?.author?.id??msg?.senderId,target=msg?.replyTarget;
-  if(!ownerId(id)||msg.kind!=='c2c'||msg.author?.isBot||!msg.messageId||
-     target?.scope!=='c2c'||target.targetId!==id||target.msgId!==msg.messageId||
-     msg.attachments?.length||msg.msgType===103||msg.refMsgIdx||msg.messageReference||msg.message_reference||
-     typeof msg.content!=='string')return;
-  if(msg.content.replace(/\s/g,'')==='绑定'+pin)return id;
-}
-
 // The authenticated local route owns this object. Neither its private scan
 // state nor any QR/PIN appears in supervisor status, logs or shared events.
-export function createConnections(host,{bridge=launchBridge,makeVerifier=openVerifier,lookup=lookupModels,
+export function createConnections(host,{bridge=launchBridge,makeVerifier=openBot,lookup=lookupModels,
     ttlMs=300000,now=Date.now}={}){
   const {service,profiles,root,localRoot,env}=host;
   const active=new Map(),last=new Map(),owners=new Map(),working=new Set(),jobs=new Set();
@@ -45,9 +31,9 @@ export function createConnections(host,{bridge=launchBridge,makeVerifier=openVer
     if(helper)track(Promise.resolve().then(()=>helper.end()));
   }
   function stopVerifier(s){
-    const bot=s.bot;
-    s.bot=null;s.pin=undefined;
-    bot?.stop();
+    const verifier=s.verifier;
+    s.verifier=null;s.pin=undefined;
+    verifier?.stop();
   }
   function finish(s,phase,issue){
     if(!current(s))return;
@@ -71,7 +57,7 @@ export function createConnections(host,{bridge=launchBridge,makeVerifier=openVer
     return row;
   }
   function available(s,appId){
-    if(!botId(appId))throw fault('invalid');
+    if(!validApp(appId))throw fault('invalid');
     if(owners.has(appId)&&owners.get(appId)!==s)throw fault('duplicateBot');
     profiles.checkBinding(s.id,appId);
   }
@@ -89,7 +75,7 @@ export function createConnections(host,{bridge=launchBridge,makeVerifier=openVer
       s.matrix=type==='qr'?[...packet.matrix]:undefined;
       s.phase=type;
     }else if(type==='chooseBot'&&!s.appId){
-      if(!Array.isArray(packet.apps)||!packet.apps.every(botId))throw fault('badScan');
+      if(!Array.isArray(packet.apps)||!packet.apps.every(validApp))throw fault('badScan');
       s.apps=[...new Set(packet.apps)].filter(appId=>{
         try{available(s,appId);return true;}
         catch(e){if(e.code==='duplicateBot')return false;throw e;}
@@ -97,8 +83,7 @@ export function createConnections(host,{bridge=launchBridge,makeVerifier=openVer
       if(!s.apps.length)throw fault('duplicateBot');
       s.matrix=undefined;s.phase='chooseBot';
     }else if(type==='binding'){
-      if(s.apps||!botId(login?.appId)||typeof login.appSecret!=='string'||!/^[\x21-\x7e]{1,4096}$/.test(login.appSecret)||
-         login.userOpenid&&!ownerId(login.userOpenid))throw fault('badScan');
+      if(s.apps||!validLogin(login))throw fault('badScan');
       reserve(s,login.appId);
       s.login={appId:s.appId,appSecret:login.appSecret,userOpenid:login.userOpenid||''};
       s.matrix=undefined;s.phase='confirm';
@@ -166,25 +151,19 @@ export function createConnections(host,{bridge=launchBridge,makeVerifier=openVer
       s.phase='connecting';
       const bot=await makeVerifier({appId:s.appId,appSecret:s.login.appSecret});
       if(!live(s)){bot.stop();return;}
-      s.bot=bot;
+      const valid=()=>live(s)&&s.verifier===verifier;
+      const verifier=s.verifier=createPinVerifier(bot,{
+        challenge(pin){if(valid()){s.pin=pin;s.phase='pair';}},
+        failed(){if(valid())finish(s,'error','badLogin');},
+        verified(owner){
+          if(!valid()||s.phase!=='pair')return;
+          s.login.userOpenid=owner;
+          stopVerifier(s);
+          track(commit(s).catch(e=>{failed(s,e);}));
+        }
+      });
       check(s);available(s,s.appId);
-      const valid=()=>live(s)&&s.bot===bot;
-      const lost=()=>{if(valid())finish(s,'error','badLogin');};
-      bot.on('ready',()=>{
-        if(!valid()||s.phase==='pair')return;
-        s.pin=String(randomInt(10000000,100000000));s.phase='pair';
-      });
-      bot.on('error',lost);
-      bot.on('disconnected',lost);
-      bot.on('message',(_ctx,msg)=>{
-        if(!valid()||s.phase!=='pair')return;
-        const owner=verifiedUser(msg,s.pin);
-        if(!owner)return;
-        s.login.userOpenid=owner;
-        stopVerifier(s);
-        track(commit(s).catch(e=>{failed(s,e);}));
-      });
-      Promise.resolve(bot.start()).catch(lost);
+      verifier.start();
     }catch(e){throw failed(s,e);}
   }
 
@@ -198,7 +177,7 @@ export function createConnections(host,{bridge=launchBridge,makeVerifier=openVer
     // replacement will observe the requested state before opening a gateway.
     const row=profiles.pauseQQ(id,paused);
     if(s)s.revision=row.revision;
-    if(slot.running&&!slot.offline&&!host.offline){
+    if(slot.running&&!slot.offline&&!host.offline&&host.plugins?.qq!==false){
       const reply=await service.command(id,{type:'qqConnection',enabled:!paused});
       if(reply.result!=='ok')throw fault('unavailable');
     }
@@ -217,6 +196,7 @@ export function createConnections(host,{bridge=launchBridge,makeVerifier=openVer
     if(host.offline&&!['qq.pause','qq.cancel'].includes(action))throw fault('unavailable');
     if(!params||typeof params!=='object'||Array.isArray(params))throw fault('invalid');
     if(action==='models')return catalog(host,id,params,lookup,cancel.signal);
+    if(host.plugins?.qq===false&&!['qq.pause','qq.cancel'].includes(action))throw fault('unavailable');
     if(action==='qq.pause'||action==='qq.resume')return pause(id,action==='qq.pause');
     if(action==='qq.scan')scan(id);
     else{
