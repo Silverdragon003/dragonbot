@@ -35,11 +35,13 @@ import { createRecall } from './memory/recall.mjs';
 import { companionScope,openVault } from './memory/vault.mjs';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import {dataRoot} from './paths.mjs';
+import {dataRoot,managedRoot} from './paths.mjs';
 
-// The only stdout reader is the GUI. No message text or exception bodies are logged.
-const emit=(type,extra={})=>process.stdout.write(JSON.stringify({type,...extra})+'\n');
-let key=process.env.OPENAI_API_KEY;
+// A private parent pipe, never a console or an HTTP event stream. Managed
+// workers speak v1. WPF keeps its original wire format.
+const emit=(type,extra={})=>process.stdout.write(JSON.stringify({type,...extra,...(managedRoot?{v:1}:{})})+'\n');
+let key=managedRoot?undefined:process.env.OPENAI_API_KEY;
+let offlineOnly=false,activity,inflight=0;
 delete process.env.OPENAI_API_KEY;
 const recall=createRecall();
 let registerBili,scheduler;
@@ -146,7 +148,7 @@ function startProfile(login){
   const dialogue=createDialogue({discovery,scheduler,voiceReplies,rvc,canConvert,captionModels,contextPolicy:contextPolicy(companion,subscriptionCatalog),ttsVoices:ttsOptions,voiceChanges,
     onNativeMenu:menu=>emit('nativeMenu',menu),
     owner:login?.userOpenid,recall,silverVoice:readSilver(folder),frostVoice:readFrost(folder),sugarVoice:readSugar(folder),
-    voiceFactory:!key&&companion.callSource==='api'?undefined:hooks=>calls=createCalls({
+    voiceFactory:offlineOnly||!key&&companion.callSource==='api'?undefined:hooks=>calls=createCalls({
       ...hooks,key:companion.callSource==='api'&&!companion.localAsr?key:undefined,subscription:companion.callSource==='subscription',
       localAsr:companion.localAsr,localService:companion.callSource,
       describe:frameReader(forCall((payload,options)=>request(key,payload,options))),
@@ -178,7 +180,7 @@ function startProfile(login){
     ask:(hist,txt,context)=>answer(key,hist,txt,context),
     count:(hist,txt,context)=>countInput(key,hist,txt,context),
     summarize:(prior,turns)=>summarize(key,prior,turns),
-    reviewCall:forCall(input=>reviewCall(key,input)),
+    reviewCall:offlineOnly?undefined:forCall(input=>reviewCall(key,input)),
     judge:forCall((choices,text,options)=>judgeReaction(key,choices,text,options)),
     search:(query,time,style)=>searchWeb(key,query,time,style),
     exa,readExa:(query,time,style,pages)=>readExa(key,query,time,style,pages),
@@ -194,6 +196,7 @@ function startProfile(login){
   localCall=dialogue.localCall;
   localBili=dialogue.localPlugin;
   disconnect=dialogue.disconnect;
+  activity=dialogue.activity;
   function connected(){
     dialogue.ready();
     if(liveOnce){
@@ -205,7 +208,11 @@ function startProfile(login){
       void dialogue.tick({test:true});
     }
   }
-  if(!login)return dialogue.localReady();
+  if(!login||offlineOnly){
+    dialogue.localReady(login?'paused':'unbound');
+    if(managedRoot)emit('workerReady',{offline:offlineOnly});
+    return;
+  }
 
   // No QQ imports, connection or QR request on the local-only path. Even
   // when QQ is configured, its gateway is never a prerequisite for Live.
@@ -245,14 +252,41 @@ function startProfile(login){
   }
   changeQQ=enabled=>{if(login.userOpenid)void setQQ(enabled);};
   void setQQ(login.paused!==true);
+  if(managedRoot)emit('workerReady',{offline:false});
 }
 input.on('line',async line=>{
+  if(closing)return;
+  inflight++;
+  try{await processLine(line);}
+  catch{fatal();}
+  finally{inflight--;}
+});
+async function processLine(line){
   if(active){
     // The panel escapes Unicode on stdin. Allow one full exchange only on the
     // private memory channel; other controls keep their original bounds.
     if(line.length>100000)return;
     let item;
     try{item=JSON.parse(line);}catch{return;}
+    const respond=result=>{
+      if(managedRoot&&Number.isSafeInteger(item?.request))emit('controlResult',{request:item.request,result});
+    };
+    if(managedRoot){
+      if(item?.v!==1)return respond('protocol');
+      if(['activity','retire'].includes(item.type)){
+        const reason=inflight>1?'working':activity?.()??'idle';
+        if(item.type==='retire'&&reason==='idle'){
+          // Stop taking new work in the same tick as the final idle check.
+          closing=true;
+          respond('idle');
+          return finish();
+        }
+        return respond(reason);
+      }
+      if(offlineOnly&&!['memory','preference','refreshVoices','refreshRvc'].includes(item.type))
+        return respond('unavailable');
+      if(offlineOnly&&item.type==='memory'&&item.kind)return respond('unavailable');
+    }
     if(item?.type==='selectBot'&&pendingChoices){
       const login=pendingChoices.get(item.appId);
       if(login)offerBinding(login);
@@ -265,7 +299,9 @@ input.on('line',async line=>{
       return;
     }
     if(item?.type==='qqConnection'&&typeof item.enabled==='boolean'){
+      if(!changeQQ||offlineOnly)return respond('unavailable');
       changeQQ?.(item.enabled);
+      respond('ok');
       return;
     }
     if(item?.type==='memory'){
@@ -286,7 +322,7 @@ input.on('line',async line=>{
       return;
     }
     const voiceImport=item?.type==='import'&&['voice','voiceEdit'].includes(item.kind);
-    if(line.length>(voiceImport?32768:8192))return;
+    if(line.length>(voiceImport?32768:8192))return respond('invalid');
     if(item?.type==='refreshVoices'){reloadVoices?.(false,item.removed);return;}
     if(item?.type==='import'||item?.type==='export'){
       if(!Number.isSafeInteger(item.request)||item.request<1||!['preview','apply'].includes(item.action))return;
@@ -301,9 +337,10 @@ input.on('line',async line=>{
     if(item?.type==='phoneTunnel'){
       if(phone)await phone.handle(item);
       else emit('phoneTunnel',{result:'offline'});
+      respond(phone?'ok':'unavailable');
       return;
     }
-    if(line.length>160)return;
+    if(line.length>160)return respond('invalid');
     if(item?.type==='audition'){
       if(item.cancel===true){voiceReplies?.cancelAudition();return;}
       if(!Number.isSafeInteger(item.request)||item.request<1||typeof item.voiceId!=='string'||
@@ -319,6 +356,7 @@ input.on('line',async line=>{
         if(!studio||studio.closed)studio=await openAvatarStudio(undefined,{selection:companion.avatar});
         emit('avatarStudio',{localUrl:studio.url});
       }catch{emit('avatarStudio');}
+      respond(studio&&!studio.closed?'ok':'unavailable');
       return;
     }
     if(item?.type==='refreshRvc'&&refreshRvc){
@@ -328,24 +366,42 @@ input.on('line',async line=>{
       return;
     }
     if(item?.type==='bili'&&['login','cancel','logout','resume'].includes(item.action)){
-      await localBili?.(item.action);return;
+      if(!localBili)return respond('unavailable');
+      void localBili(item.action)?.catch(()=>emit('biliState',{phase:'error'}));
+      respond('ok');return;
     }
     if(item?.type==='call'&&['new','end','desktop-voice','desktop-video','desktop-wake','desktop-pet'].includes(item.action)){
       const accepted=await localCall?.(item.action);
+      respond(accepted||item.action==='end'?'ok':'unavailable');
       if(!accepted&&item.action==='new')emit('inviteDeclined');
       if(!accepted&&item.action.startsWith('desktop-'))emit('desktopDeclined',
         item.action==='desktop-wake'?{wake:true}:item.action==='desktop-pet'?{pet:true}:{});
       return;
     }
-    if(item?.type!=='preference')return;
+    if(item?.type!=='preference')return respond('invalid');
     if(['callSound','voiceChoice','rvcModel','rvcIndex','rvcIndexRate','rvcPitch'].includes(item.name))native?.cancel();
     const reason=configure?.(item.name,item.value)??'unavailable';
+    respond(reason);
     if(reason!=='ok')emit('preferenceError',{reason});
     return;
   }
   active=true;
   const config=JSON.parse(line);
   const {login}=config;
+  if(managedRoot){
+    if(config.v!==1)return emit('invalidProfile');
+    offlineOnly=config.offlineOnly===true;
+    if(offlineOnly&&(config.scan||config.scanOnly||config.testOnce||config.liveOnce||
+       login&&login.paused!==true||login?.appSecret||config.openaiKey||config.deepseekKey||config.customKey||config.speechSession))
+      return emit('invalidProfile');
+  }
+  // A disposable QR helper never opens a vault or starts a QQ gateway.
+  if(managedRoot&&config.scanOnly===true){
+    confirmBinding=true;
+    try{await bind();}catch{emit('badScan');}
+    return;
+  }
+
   try{
     installCompanion(config.profile);
     folder=profileDir(folder,companion.id);
@@ -359,25 +415,25 @@ input.on('line',async line=>{
     const sources=[companion.chatSource,companion.callSource,companion.auxSource];
     if(!sources.includes('api'))key=undefined;
     if(typeof key!=='string'&&key!=null||key&&!/^[\x21-\x7e]{1,4096}$/.test(key))throw Error('credential');
-    if(sources.includes('deepseek')&&!config.deepseekKey)return emit('noKey');
-    if(companion.chatSource!=='subscription')configureProvider(config.customKey,undefined,config.deepseekKey);
+    if(!offlineOnly&&sources.includes('deepseek')&&!config.deepseekKey)return emit('noKey');
+    if(!offlineOnly&&companion.chatSource!=='subscription')configureProvider(config.customKey,undefined,config.deepseekKey);
   }catch{return emit('invalidProfile');}
   memoryKey=Buffer.from(config.memoryKey,'base64');
   if(memoryKey.length!==32)return emit('memoryError');
   liveOnce=config.liveOnce===true&&!!login?.userOpenid;
   testOnce=!liveOnce&&config.testOnce===true && !!login?.userOpenid;
-  if(!key&&companion.chatSource==='api'&&companion.callSource==='api')return emit('noKey');
+  if(!offlineOnly&&!key&&companion.chatSource==='api'&&companion.callSource==='api')return emit('noKey');
   mkdirSync(folder,{recursive:true});
   // Resolve the active Codex default once per worker, alongside local warmup.
   // A missing CLI must not prevent a separate API call connection starting.
   const liveSubscription=!companion.localAsr&&[companion.callSource,companion.auxSource].includes('subscription');
-  await Promise.all([recall.warm(),companion.chatSource==='subscription'||liveSubscription?
+  await Promise.all([!offlineOnly&&recall.warm(),!offlineOnly&&(companion.chatSource==='subscription'||liveSubscription)?
     checkSubscription({chatOnly:true}).then(catalog=>{
       subscriptionCatalog=catalog;
       if(companion.chatSource==='subscription')configureProvider(config.customKey,catalog,config.deepseekKey);
     }):undefined]);
   if(closing)return;
-  if(!config.offlineOnly){
+  if(!offlineOnly){
     scheduler=createScheduler();
     if(config.plugins?.bilibili!==false){
       try{({registerBili}=await import('./bilibili/plugin.mjs'));}
@@ -388,11 +444,11 @@ input.on('line',async line=>{
   if(config.scan===true){
     try{await bind();}catch{emit('badScan');}
   }else if(!login)startProfile(null);
-  else if(login.appId&&login.appSecret&&login.userOpenid)startProfile(login);
+  else if(login.appId&&(offlineOnly||login.appSecret)&&login.userOpenid)startProfile(login);
   else emit('badVault');
-});
-input.on('close',()=>{
-  closing=true;
+}
+input.on('close',()=>{if(!closing){closing=true;finish();}});
+function finish(){
   phone?.cancel();
   native?.close();
   studio?.close();
@@ -401,4 +457,4 @@ input.on('close',()=>{
   if([companion.chatSource,companion.callSource,companion.auxSource].includes('subscription')){
     setTimeout(()=>void closeSubscriptions().finally(()=>process.exit(0)),350);
   }else setTimeout(()=>process.exit(0),350).unref();
-});
+}

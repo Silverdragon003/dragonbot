@@ -1294,5 +1294,11 @@ export function createDialogue({owner,setOwner,send,discovery,scheduler,openRece
       await outbound;
     }finally{outbound=null;busy=false;}
   }
-  return {ready,localReady,handle,tick,disconnect,configure,editMemory,nativeSetup,editNative,localCall,localPlugin,publicTick,inviteOwnerOnce,refreshRvc,refreshVoices};
+  function activity(){
+    if(voice?.busy)return 'calling';
+    if(pending||busy||outbound)return 'working';
+    if(reviewCall&&data?.pendingCalls?.length)return 'review';
+    return 'idle';
+  }
+  return {ready,localReady,handle,tick,disconnect,configure,editMemory,nativeSetup,editNative,localCall,localPlugin,publicTick,inviteOwnerOnce,refreshRvc,refreshVoices,activity};
 }

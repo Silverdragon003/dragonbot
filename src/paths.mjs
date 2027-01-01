@@ -8,7 +8,11 @@ export const projectRoot = fileURLToPath(new URL('../', import.meta.url));
 // Do not redirect LOCALAPPDATA itself. Windows, browsers and Codex own theirs.
 export const portableRoot = existsSync(join(projectRoot, 'runtime', 'portable.json'))
   ? join(projectRoot, '..') : null;
+// Only the management server's private children set this override.
+export const managedRoot = isAbsolute(process.env.DRAGONBOT_MANAGED_ROOT ?? '')
+  ? process.env.DRAGONBOT_MANAGED_ROOT : null;
 export function dataRoot() {
+  if (managedRoot) return managedRoot;
   return portableRoot ? join(portableRoot, '用户数据') : join(process.env.LOCALAPPDATA, 'AstraQQ');
 }
 // The panel uses this folder. Isolated tests may supply a temporary one.
