@@ -9,6 +9,23 @@ export class BiliError extends Error{
   constructor(kind='unavailable',code=0){super('Bilibili '+kind);this.kind=kind;this.code=Number(code)||0;}
 }
 const fail=(kind,code)=>{throw new BiliError(kind,code);};
+// Some injected adapters cannot stop a request already in progress. Don't
+// block the next account on them, or let a late result resume the old job.
+export async function cancellable(signal,run){
+  if(!signal)return run();
+  if(signal.aborted)fail('cancelled');
+  const stopped=Promise.withResolvers();
+  const cancel=()=>stopped.resolve();
+  signal.addEventListener('abort',cancel,{once:true});
+  let value;
+  try{
+    value=await Promise.race([run(),stopped.promise]);
+  }catch(e){
+    if(!signal.aborted)throw e;
+  }finally{signal.removeEventListener('abort',cancel);}
+  if(signal.aborted)fail('cancelled');
+  return value;
+}
 const bvpat=/^BV[0-9A-Za-z]{10}$/;
 export const validBV=b=>typeof b==='string'&&bvpat.test(b);
 export const numeric=x=>(typeof x==='string'||typeof x==='number')&&/^[1-9]\d{0,15}$/.test(String(x))&&Number.isSafeInteger(Number(x))?String(x):'';
@@ -101,21 +118,45 @@ async function json(res,limit=1800000){
 export function createTransport({request=globalThis.fetch,now=Date.now,interval=420}={}){
   const backoff=new Map();
   let next=0;
-  async function send(url,{headers={},method='GET',body,timeout=9000}={}){
+  async function send(url,{headers={},method='GET',body,timeout=9000,signal,onDispatch},read){
+    if(signal?.aborted)fail('cancelled');
+    const deadline=AbortSignal.timeout(timeout);
+    const abort=signal?AbortSignal.any([signal,deadline]):deadline;
     try{
-      return await request(url,{headers:{...baseHeaders,...headers},method,body,redirect:'manual',
-        signal:AbortSignal.timeout(timeout),credentials:'omit',referrerPolicy:'no-referrer'});
-    }catch(e){fail(e?.name==='TimeoutError'?'timeout':'network');}
+      return await cancellable(abort,async()=>{
+        const options={headers:{...baseHeaders,...headers},method,body,redirect:'manual',signal:abort,
+          credentials:'omit',referrerPolicy:'no-referrer'};
+        // Let the host distinguish aborting the throttle wait from losing
+        // a response. No await between this mark and the actual request.
+        if(method==='POST')onDispatch?.();
+        return read(await request(url,options));
+      });
+    }catch(e){
+      // Once dispatched, an abort or an unreadable response cannot tell us
+      // whether the platform accepted a post. Never report it as unsent.
+      if(method==='POST'&&e?.kind!=='limited')fail('uncertain');
+      if(signal?.aborted)fail('cancelled');
+      if(deadline.aborted||e?.name==='TimeoutError')fail('timeout');
+      if(e instanceof BiliError)throw e;
+      fail('network');
+    }
   }
-  async function call(path,params={},account=null,write=false,live=()=>true){
+  async function call(path,params={},account=null,write=false,live=()=>true,signal,onDispatch){
     if(!routes.has(path)||write!==(path==='/x/v2/reply/add')||
       (account&&(!privateRoutes.has(path)||!validLogin(account)))||
       (!account&&privateRoutes.has(path)&&path!=='/x/player/v2'))fail('denied');
+    if(signal?.aborted||!live())fail('cancelled');
     const group=path.startsWith('/x/msgfeed/')?'inbox':path;
     if(now()<(backoff.get(group)??0))fail('limited');
-    const delay=Math.max(0,next-now());next=now()+delay+interval;
+    const start=now(),slot=Math.max(next,start),delay=slot-start;
     if(delay>5000)fail('busy');
-    if(delay)await sleep(delay);
+    next=slot+interval;
+    if(delay>0)try{await sleep(delay,undefined,{signal});}
+    catch(e){
+      if(next===slot+interval)next=slot;
+      if(signal?.aborted)fail('cancelled');
+      throw e;
+    }
     if(now()<(backoff.get(group)??0))fail('limited');
     const headers={};
     if(account){
@@ -129,30 +170,33 @@ export function createTransport({request=globalThis.fetch,now=Date.now,interval=
       query.set('csrf',account.bili_jct);
     }
     try{
-      if(!live())fail('cancelled');
       if(write){
         const hasRoot=query.has('root'),hasParent=query.has('parent');
         if(!numeric(query.get('oid'))||query.get('type')!=='1'||!query.get('message')||
           hasRoot!==hasParent||hasRoot&&(!numeric(query.get('root'))||!numeric(query.get('parent'))))fail('denied');
       }
-      const response=await send(api+path+(write?'':'?'+query),{headers,method:write?'POST':'GET',body:write?query.toString():undefined});
-      const result=await json(response,write?200000:2200000);
+      if(signal?.aborted||!live())fail('cancelled');
+      const result=await send(api+path+(write?'':'?'+query),{headers,method:write?'POST':'GET',body:write?query.toString():undefined,signal,onDispatch},
+        res=>json(res,write?200000:2200000));
+      if(!write&&(signal?.aborted||!live()))fail('cancelled');
+      if(write&&!Number.isInteger(result?.code))fail('uncertain');
       if(result?.code!==0){
         const code=Number(result?.code);
         if([-101,-111].includes(code))fail('login',code);
         if([-352,-412,-509,-403,12015,12025,12035,12051].includes(code))fail('limited',code);
         fail(code===-404||code===62002?'missing':'unavailable',code);
       }
-      if(result.data==null)fail('empty');return result.data;
+      if(result.data==null)fail(write?'uncertain':'empty');return result.data;
     }catch(e){
       if(e.kind==='limited')backoff.set(group,now()+30*60000);
       throw e;
     }
   }
-  async function qr(key){
+  async function qr(key,signal){
     if(key&&!/^[0-9A-Za-z_-]{16,128}$/.test(key))fail('login');
-    const res=await send(passport+'/x/passport-login/web/qrcode/'+(key?'poll?qrcode_key='+encodeURIComponent(key):'generate'));
-    const obj=await json(res,64000);const d=obj?.data;
+    const [obj,headers]=await send(passport+'/x/passport-login/web/qrcode/'+(key?'poll?qrcode_key='+encodeURIComponent(key):'generate'),
+      {signal},async res=>[await json(res,64000),res.headers]);
+    const d=obj?.data;
     if(obj?.code!==0||!d)fail('login');
     if(!key){
       const u=new URL(d.url);
@@ -161,27 +205,27 @@ export function createTransport({request=globalThis.fetch,now=Date.now,interval=
           u.searchParams.get('qrcode_key')!==d.qrcode_key||!/^[A-Za-z0-9_-]{16,128}$/.test(d.qrcode_key))fail('login');
       return {key:d.qrcode_key,url:u.href};
     }
-    if(d.code===0)return {credentials:sessionCookies(res.headers,d.url)};
+    if(d.code===0)return {credentials:sessionCookies(headers,d.url)};
     if(![86038,86090,86101].includes(d.code))fail('login');
     return {phase:d.code===86038?'expired':d.code===86090?'scanned':'qr'};
   }
-  async function resolve(ref){
+  async function resolve(ref,signal){
+    if(signal?.aborted)fail('cancelled');
     for(let i=0;i<3&&ref?.short;i++){
       const checked=parseVideoLink(ref.short);
       if(!checked?.short||checked.short!==ref.short)fail('link');
-      const r=await send(checked.short,{timeout:6500});await r.body?.cancel();
+      const r=await send(checked.short,{timeout:6500,signal},async res=>{await res.body?.cancel();return res;});
       if(![301,302,303,307,308].includes(r.status))fail('link');
       ref=parseVideoLink(r.headers.get('location'));
     }
     if(!ref||(!validBV(ref.bvid)&&!numeric(ref.aid)))fail('link');return ref;
   }
-  async function asset(raw,kind='image'){
+  async function asset(raw,kind='image',signal){
     const u=cdn(raw,kind);if(!u)fail('host');
-    const res=await send(u,{timeout:8000,headers:{Accept:kind==='image'?'image/jpeg,image/webp':'application/json'}});
-    if(kind==='caption')return json(res,1100000);
-    return bytes(res,4300000);
+    return send(u,{timeout:8000,signal,headers:{Accept:kind==='image'?'image/jpeg,image/webp':'application/json'}},
+      res=>kind==='caption'?json(res,1100000):bytes(res,4300000));
   }
-  return {call,resolve,asset,qr};
+  return {call,resolve,asset,qr,supportsDispatch:true};
 }
 
 // The seek bar's preview sheets contain regular grids of JPEG tiles. Decode
@@ -204,13 +248,13 @@ function jpegSize(buf){
   }
   return null;
 }
-function cutTile(exe,buf,w,h,x,y){
-  if(!exe||!isAbsolute(exe))return null;
+function cutTile(exe,buf,w,h,x,y,signal){
+  if(!exe||!isAbsolute(exe)||signal?.aborted)return null;
   return new Promise(resolve=>{
     const proc=spawn(exe,['-hide_banner','-nostdin','-loglevel','error','-protocol_whitelist','pipe',
       '-threads','1','-f','mjpeg','-i','pipe:0','-vf','crop='+[w,h,x,y].join(':')+',scale=min(512\\,iw):-2',
       '-frames:v','1','-threads','1','-c:v','mjpeg','-q:v','3','-f','image2pipe','pipe:1'],
-      {stdio:['pipe','pipe','ignore'],windowsHide:true,timeout:3800,env:{SystemRoot:process.env.SystemRoot}});
+      {stdio:['pipe','pipe','ignore'],windowsHide:true,timeout:3800,signal,env:{SystemRoot:process.env.SystemRoot}});
     const out=[];let size=0;
     proc.stdin.on('error',()=>{});proc.on('error',()=>resolve(null));
     proc.stdout.on('data',b=>{size+=b.length;if(size>260000)proc.kill();else out.push(b);});
@@ -241,16 +285,19 @@ export function shotPlan(info,count,at=0){
   return shots;
 }
 const dataURL=buf=>'data:image/jpeg;base64,'+buf.toString('base64');
-async function pictures(io,info,take,at,exe,live){
+async function pictures(io,info,take,at,exe,live,signal){
   const results=[];let url='',buf,size;
   for(const p of shotPlan(info,take,at)){
     if(!live())break;
     if(url!==p.url){
       url=p.url;
-      buf=await io.asset(url);size=jpegSize(buf);
+      buf=await cancellable(signal,()=>io.asset(url,'image',signal));
+      if(!live())fail('cancelled');
+      size=jpegSize(buf);
     }
     if(!size||p.x+p.w>size.w||p.y+p.h>size.h)continue;
-    const image=await cutTile(exe,buf,p.w,p.h,p.x,p.y);
+    const image=await cutTile(exe,buf,p.w,p.h,p.x,p.y,signal);
+    if(!live())fail('cancelled');
     if(image)results.push({time:p.time,image:dataURL(image)});
   }
   return results;
@@ -289,10 +336,17 @@ export function card(item){
   return {title,bvid:item.bvid,aid:numeric(item.aid),channel:tidy(item.tname||item.tname_v2,24),
     up:publicText(item.owner?.name,40),about:publicText(item.desc,360),duration:Math.floor(Number(item.duration)||0)};
 }
-export async function readVideo(io,input,{account=null,ffmpeg=process.env.ASTRA_FFMPEG,live=()=>true,quick=false}={}){
-  const ref=await io.resolve(input),p=ref.page??1;
-  if(!live())fail('cancelled');
-  const v=await io.call('/x/web-interface/view',ref.bvid?{bvid:ref.bvid}:{aid:ref.aid});
+export async function readVideo(io,input,{account=null,ffmpeg=process.env.ASTRA_FFMPEG,live=()=>true,signal,quick=false}={}){
+  const alive=()=>!signal?.aborted&&live();
+  async function read(fn){
+    if(!alive())fail('cancelled');
+    const value=await cancellable(signal,fn);
+    if(!alive())fail('cancelled');
+    return value;
+  }
+  const call=(path,params,session=null)=>read(()=>io.call(path,params,session,false,alive,signal));
+  const ref=await read(()=>io.resolve(input,signal)),p=ref.page??1;
+  const v=await call('/x/web-interface/view',ref.bvid?{bvid:ref.bvid}:{aid:ref.aid});
   const info=card(v);
   if(!info||(ref.bvid&&ref.bvid!==v.bvid)||(ref.aid&&numeric(ref.aid)!==info.aid)||v.state<0)fail('missing');
   if(!Number.isInteger(p)||p<1||p>2000)fail('part');
@@ -300,35 +354,34 @@ export async function readVideo(io,input,{account=null,ffmpeg=process.env.ASTRA_
   const cid=numeric(page?.cid||v.cid);
   const data={...info,page:p,part:publicText(page?.part,100),duration:Number(page?.duration)||info.duration,
     caption:'',comments:[],shots:[],cover:'',restricted:!!(v.is_upower_exclusive||v.is_upower_preview||v.rights?.pay||v.rights?.ugcpay||v.rights?.ugc_pay)};
-  const alive=()=>live();
   let viable=true;
   async function optional(fn){
     if(!alive())fail('cancelled');
     try{await fn();}catch(e){
-      if(e?.kind==='cancelled')throw e;
+      if(!alive()||e?.kind==='cancelled')fail('cancelled');
       if(e?.kind==='limited')viable=false;
     }
   }
   if(cid&&!data.restricted){
     await optional(async()=>{
-      const grid=await io.call('/x/player/videoshot',{bvid:v.bvid,cid,index:1});
-      if(ffmpeg)data.shots=await pictures(io,grid,quick?5:9,ref.at,ffmpeg,alive);
+      const grid=await call('/x/player/videoshot',{bvid:v.bvid,cid,index:1});
+      if(ffmpeg)data.shots=await pictures(io,grid,quick?5:9,ref.at,ffmpeg,alive,signal);
     });
     if(viable)await optional(async()=>{
       let raw=p===1&&subtitleUrl(v.subtitle?.list);
       if(!raw){
-        const player=await io.call('/x/player/v2',{bvid:v.bvid,cid},account);
+        const player=await call('/x/player/v2',{bvid:v.bvid,cid},account);
         raw=subtitleUrl(player?.subtitle?.subtitles);
       }
-      if(raw)data.caption=captionText(await io.asset(raw,'caption'),ref.at);
+      if(raw)data.caption=captionText(await read(()=>io.asset(raw,'caption',signal)),ref.at);
     });
   }
   if(!data.shots.length&&v.pic&&viable)await optional(async()=>{
-    const b=await io.asset(v.pic);
+    const b=await read(()=>io.asset(v.pic,'image',signal));
     const sz=jpegSize(b);if(sz&&sz.w*sz.h<=5000000&&b.length<1600000)data.cover=dataURL(b);
   });
   if(viable&&!data.restricted)await optional(async()=>{
-    data.comments=trimComments(await io.call('/x/v2/reply',{type:1,oid:info.aid,pn:1,ps:8,sort:2}));
+    data.comments=trimComments(await call('/x/v2/reply',{type:1,oid:info.aid,pn:1,ps:8,sort:2}));
   });
   if(!alive())fail('cancelled');
   return data;

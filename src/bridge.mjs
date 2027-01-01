@@ -4,7 +4,8 @@ import {frameReader} from './subscription/text.mjs';
 import {checkSubscription,closeSubscriptions} from './subscription/codex.mjs';
 import {loadAvatar} from './calls/avatar.mjs';
 import {judgeReaction} from './calls/aux-reaction.mjs';
-import {createBili} from './bilibili/bili.mjs';
+import {openReceipts} from './chat/receipts.mjs';
+import {createScheduler} from './core/scheduler.mjs';
 import QRCode from 'qrcode-terminal/vendor/QRCode/index.js';
 import levels from 'qrcode-terminal/vendor/QRCode/QRErrorCorrectLevel.js';
 import { createInterface } from 'node:readline';
@@ -26,7 +27,7 @@ import {styleMenu} from './calls/voice-styles.mjs';
 import {callRanges,captionMenu} from './calls/call-options.mjs';
 import { createDialogue } from './chat/dialogue.mjs';
 import { createExa } from './search/exa.mjs';
-import { answer,searchWeb,readExa,composeSearch,composeInvite,countInput,summarize,reviewCall,biliModel } from './chat/model.mjs';
+import { answer,searchWeb,readExa,composeSearch,composeInvite,countInput,summarize,reviewCall,chatInstructions } from './chat/model.mjs';
 import { sendQQ } from './chat/replies.mjs';
 import {createVoiceReplies} from './chat/voice-reply.mjs';
 import { readPictures } from './chat/vision.mjs';
@@ -41,6 +42,7 @@ const emit=(type,extra={})=>process.stdout.write(JSON.stringify({type,...extra})
 let key=process.env.OPENAI_API_KEY;
 delete process.env.OPENAI_API_KEY;
 const recall=createRecall();
+let registerBili,scheduler;
 let bot, endScan, configure, editMemory, localCall, localBili, disconnect, refreshRvc, active=false, memoryKey, testOnce=false, liveOnce=false;
 const sharedRoot=dataRoot();
 let folder=sharedRoot,pendingLogin,pendingChoices,confirmBinding=false,subscriptionCatalog,speech;
@@ -94,11 +96,12 @@ async function bind(){
 function startProfile(login){
   let scope,calls,qqVoice;
   const exa=createExa();
-  const bili=createBili({
-    exa,model:job=>biliModel(key,job),
+  const discovery=registerBili&&(context=>registerBili({
+    exa,legacy:companion.legacy,privateInstructions:chatInstructions,context,
+    request:(payload,options)=>request(key,payload,options),
     open:()=>openVault(folder,memoryKey,'bili-account:'+scope.app,scope.owner),
     notify:({qrURL,...visible})=>emit('biliState',{...visible,...(qrURL?{matrix:matrixOf(qrURL)}:{})})
-  });
+  }));
   const menu=voiceLibrary.menu(configuredReferences());
   let priorVoices=menu.voices;
   // Keep old playback preferences only for the first load of existing vaults.
@@ -140,7 +143,7 @@ function startProfile(login){
   voiceReplies=createVoiceReplies({upload:(target,clip)=>qqVoice.uploadQQVoice(bot,target,clip),
     speech:speech?options=>speech({...options,call:false}):undefined,
     onPhase:phase=>emit('qqSpeech',{phase})});
-  const dialogue=createDialogue({bili,voiceReplies,rvc,canConvert,captionModels,contextPolicy:contextPolicy(companion,subscriptionCatalog),ttsVoices:ttsOptions,voiceChanges,
+  const dialogue=createDialogue({discovery,scheduler,voiceReplies,rvc,canConvert,captionModels,contextPolicy:contextPolicy(companion,subscriptionCatalog),ttsVoices:ttsOptions,voiceChanges,
     onNativeMenu:menu=>emit('nativeMenu',menu),
     owner:login?.userOpenid,recall,silverVoice:readSilver(folder),frostVoice:readFrost(folder),sugarVoice:readSugar(folder),
     voiceFactory:!key&&companion.callSource==='api'?undefined:hooks=>calls=createCalls({
@@ -161,6 +164,7 @@ function startProfile(login){
     }}),
     setOwner:id=>{login.userOpenid=id;emit('vault',{login});},
     send:(target,txt,seq)=>sendQQ(bot,target,txt,seq),
+    openReceipts:()=>openReceipts(folder,memoryKey,scope.app,scope.owner),
     openStorage:id=>{
       // With PIN pairing this runs only after the owner has been verified.
       scope=companionScope(folder,memoryKey,companion.id,login?.appId,id);
@@ -188,7 +192,7 @@ function startProfile(login){
   editMemory=dialogue.editMemory;
   refreshRvc=dialogue.refreshRvc;
   localCall=dialogue.localCall;
-  localBili=dialogue.localBili;
+  localBili=dialogue.localPlugin;
   disconnect=dialogue.disconnect;
   function connected(){
     dialogue.ready();
@@ -201,7 +205,6 @@ function startProfile(login){
       void dialogue.tick({test:true});
     }
   }
-  setInterval(()=>{void dialogue.tick();void dialogue.publicTick()?.catch(()=>{});},60000).unref();
   if(!login)return dialogue.localReady();
 
   // No QQ imports, connection or QR request on the local-only path. Even
@@ -373,6 +376,14 @@ input.on('line',async line=>{
       subscriptionCatalog=catalog;
       if(companion.chatSource==='subscription')configureProvider(config.customKey,catalog,config.deepseekKey);
     }):undefined]);
+  if(closing)return;
+  if(!config.offlineOnly){
+    scheduler=createScheduler();
+    if(config.plugins?.bilibili!==false){
+      try{({registerBili}=await import('./bilibili/plugin.mjs'));}
+      catch{emit('biliState',{phase:'unavailable',signed:false});}
+    }
+  }
   if(closing)return;
   if(config.scan===true){
     try{await bind();}catch{emit('badScan');}

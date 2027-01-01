@@ -94,12 +94,12 @@ export function exaPages(text){
 export function createExa({now=Date.now,send=globalThis.fetch}={}){
   let retryAt=0;
   const available=()=>now()>=retryAt;
-  async function search(query,time,style){
+  async function search(query,time,style,{signal}={}){
     const body=JSON.stringify(exaRequest(query,time,style));
     if(!available())throw new ExaError('cooldown',429);
     try{
       const r=await send(endpoint,{method:'POST',redirect:'error',credentials:'omit',
-        signal:AbortSignal.timeout(18000),headers:{'Content-Type':'application/json',
+        signal:signal?AbortSignal.any([signal,AbortSignal.timeout(18000)]):AbortSignal.timeout(18000),headers:{'Content-Type':'application/json',
           Accept:'application/json, text/event-stream','MCP-Protocol-Version':'2025-06-18'},body});
       if(!r.ok){
         await r.body?.cancel().catch(()=>{});

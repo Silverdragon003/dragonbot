@@ -5,7 +5,9 @@ import {BiliError,createTransport,videoRef,parseVideoLink,readVideo,shotPlan,val
 import {biliOptions,biliNotice,biliIntent,createReader,rememberVideo,routeLocal,canAutoBili,recentBili,lanes} from '../../src/bilibili/bili-catalog.mjs';
 import {createBili,noticeOf,postText,socialLimit} from '../../src/bilibili/bili.mjs';
 import {createDialogue} from '../../src/chat/dialogue.mjs';
-import {biliModel} from '../../src/chat/model.mjs';
+import {createBiliPlugin} from '../../src/bilibili/plugin.mjs';
+import {createBiliModel} from '../../src/bilibili/bili-model.mjs';
+import {request} from '../../src/chat/provider.mjs';
 import {looksSecret,initial} from '../../src/memory/memory.mjs';
 
 const bvid='BV1pGnn67EC2',aid=101,mid=42;
@@ -309,7 +311,7 @@ function chat(base={},opts={}){
   const events=[],messages=[],chats=[],links=[];
   const service=z.build();
   const bot=createDialogue({
-    owner:'self',bili:service,now:z.now,
+    owner:'self',discovery:createBiliPlugin({service}),now:z.now,
     openStorage:()=>({load:()=>clone(db),save:d=>{db=clone(d);}}),
     report:(name,stats)=>events.push({name,...stats}),
     send:async(target,text,seq)=>{messages.push({target,text,seq});if(opts.send)await opts.send(text);},
@@ -388,9 +390,10 @@ test('background public comments never inherit QQ text, the owner identity or pr
     inputs.push(JSON.parse(o.body));
     return Response.json({status:'completed',output:[{type:'message',content:[{text:JSON.stringify({out:'看彩虹啊',note:'颜色排序'})}]}]});
   });
+  const biliModel=createBiliModel({legacy:true,request:(body,opts)=>request('offline',body,opts)});
   const v={title:'彩虹',comments:[],caption:'书架',shots:[],up:'路人甲',duration:40};
   for(const mode of ['choose','comment','reply']){
-    await biliModel('offline',{mode,video:v,choices:[v],message:'书架好看',context:[{user:'PRIVATE_USER',assistant:'PRIVATE_BOT'}],question:'PRIVATE_QUESTION'});
+    await biliModel({mode,video:v,choices:[v],message:'书架好看',question:'PRIVATE_QUESTION'},{context:[{user:'PRIVATE_USER',assistant:'PRIVATE_BOT'}]});
   }
   for(const q of inputs){
     assert.equal(q.store,false);assert.equal(q.tools,undefined);

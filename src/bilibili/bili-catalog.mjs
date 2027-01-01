@@ -1,4 +1,4 @@
-import {BiliError,card,linkOf,validBV,videoRef,parseVideoLink,readVideo,publicText,tidy} from './bili-web.mjs';
+import {BiliError,cancellable,card,linkOf,validBV,videoRef,parseVideoLink,readVideo,publicText,tidy} from './bili-web.mjs';
 import {validateQuery,webMode,searchEngine} from '../search/web.mjs';
 import {looksSecret,sensitive} from '../memory/memory.mjs';
 
@@ -91,23 +91,28 @@ export function recentBili(data){
 const strip=s=>tidy(s,100).toLowerCase().replace(/[\p{P}\p{S}\s]/gu,'');
 export function createReader({io,model,exa,credentials=()=>null,now=Date.now,ffmpeg=process.env.ASTRA_FFMPEG}){
   const cache=new Map();
-  async function cached(k,fetcher){
+  let generation=0;
+  const ensure=live=>{if(!live())throw new BiliError('cancelled');};
+  async function cached(k,live,signal,fetcher){
+    ensure(live);
     const old=cache.get(k);
     if(old&&now()-old.time<25*60000)return old.items;
     try{
-      const items=await fetcher();
+      const items=await cancellable(signal,fetcher);
+      ensure(live);
       if(items.length){
         if(cache.size>18)cache.delete(cache.keys().next().value);
         cache.set(k,{time:now(),items});
       }
       return items;
     }catch(e){
+      ensure(live);
+      if(e?.kind==='cancelled')throw e;
       if(old&&now()-old.time<3*3600000)return old.items;
       throw e;
     }
   }
-  const ensure=live=>{if(!live())throw new BiliError('cancelled');};
-  async function find(lane,{log,keyword,allowExa,live,progress,topic}){
+  async function find(lane,{log,keyword,allowExa,live,signal,progress,topic}){
     const used=new Set(log.map(x=>x.bvid)),titles=new Set(log.map(x=>strip(x.title))),pool=new Map(),spares=[];
     const eligible=v=>v&&!used.has(v.bvid)&&!titles.has(strip(v.title))&&!block.test(v.title+' '+v.about)&&!badInput(v.title+' '+v.about);
     const math=lane.id==='math'&&!keyword;
@@ -121,20 +126,24 @@ export function createReader({io,model,exa,credentials=()=>null,now=Date.now,ffm
       }else if(forced||lane.match.test(title+' '+v.channel))pool.set(v.bvid,v);
     };
     let limited=false;
+    function skip(e){
+      if(e?.kind==='cancelled')throw e;
+      limited||=e?.kind==='limited';return [];
+    }
     if(!keyword){
-      const list=await cached('rank'+lane.rid,async()=>{
-        progress('feed');
-        const r=await io.call('/x/web-interface/ranking/v2',{rid:lane.rid,type:'all'});
+      const list=await cached('rank'+lane.rid,live,signal,async()=>{
+        progress('feed');ensure(live);
+        const r=await io.call('/x/web-interface/ranking/v2',{rid:lane.rid,type:'all'},null,false,live,signal);
         return (r.list??[]).slice(0,100).map(card).filter(Boolean);
-      }).catch(e=>{limited=e?.kind==='limited';return [];});
+      }).catch(skip);
       ensure(live);
       for(const c of list)remember(c);
       if(!pool.size&&!limited){
-        const more=await cached('popular',async()=>{
-          progress('feed');
-          const r=await io.call('/x/web-interface/popular',{pn:1,ps:50});
+        const more=await cached('popular',live,signal,async()=>{
+          progress('feed');ensure(live);
+          const r=await io.call('/x/web-interface/popular',{pn:1,ps:50},null,false,live,signal);
           return (r.list??[]).map(card).filter(Boolean);
-        }).catch(e=>{limited=e.kind==='limited';return [];});
+        }).catch(skip);
         ensure(live);for(const c of more)remember(c);
       }
     }
@@ -142,15 +151,15 @@ export function createReader({io,model,exa,credentials=()=>null,now=Date.now,ffm
       const keywordText=keyword||(explicitMath?'趣味数学 直观几何 数学可视化 科普':lane.query);
       if(!validateQuery(keywordText)||sensitive(keywordText))throw new BiliError('private');
       // Only a fixed topic or an explicit /B站 keyword, never QQ context.
-      const pages=await cached('exa:'+keywordText,async()=>{
-        progress('exa');
-        const hits=await exa.search('site:www.bilibili.com/video/ '+keywordText+' 哔哩哔哩 视频',new Date(now()).toISOString().slice(0,10),'share');
+      const pages=await cached('exa:'+keywordText,live,signal,async()=>{
+        progress('exa');ensure(live);
+        const hits=await exa.search('site:www.bilibili.com/video/ '+keywordText+' 哔哩哔哩 视频',new Date(now()).toISOString().slice(0,10),'share',{signal});
         return hits.flatMap(h=>{
           const b=parseVideoLink(h.url);
           if(!validBV(b?.bvid))return [];
           return [{bvid:b.bvid,title:publicText(h.title,95),channel:'',about:publicText(h.excerpt,160),indexOnly:true}];
         });
-      }).catch(()=>[]);
+      }).catch(skip);
       ensure(live);for(const c of pages)remember(c,true);
     }
     if(!pool.size&&math&&!explicitMath)for(const c of spares)pool.set(c.bvid,c);
@@ -159,26 +168,28 @@ export function createReader({io,model,exa,credentials=()=>null,now=Date.now,ffm
     const offset=poolList.length>12?(log.length*3)%poolList.length:0;
     return poolList.slice(offset).concat(poolList.slice(0,offset)).slice(0,12);
   }
-  async function run(mode,{ref,question='',topic='',keyword='',context=[],log=[],cursor=0,allowExa=false,live=()=>true,progress=()=>{},message='',previous=''}={}){
-    const start=now(),timely=()=>live()&&now()>=start&&now()-start<95000;
+  async function run(mode,{ref,question='',topic='',keyword='',context=[],log=[],cursor=0,allowExa=false,live=()=>true,signal,progress=()=>{},message='',previous=''}={}){
+    const ticket=generation,start=now(),timely=()=>ticket===generation&&!signal?.aborted&&live()&&now()>=start&&now()-start<95000;
     ensure(timely);
     async function infer(job){
-      ensure(timely);progress('model');
-      const result=await model(job);
-      progress('spent',result);ensure(timely);
+      ensure(timely);progress('model');ensure(timely);
+      const result=await cancellable(signal,()=>model(job,{signal}));
+      ensure(timely);progress('spent',result);ensure(timely);
       return result;
     }
     let choice,lane;
     if(!ref){
       lane=pickLane(topic,cursor);
       if(keyword&&(!allowExa||!validateQuery(keyword)||keyword.length>36||sensitive(keyword)))throw new BiliError('keyword');
-      const options=await find(lane,{log,keyword,allowExa,live:timely,progress,topic});
+      const options=await find(lane,{log,keyword,allowExa,live:timely,signal,progress,topic});
+      ensure(timely);
       const pick=options.length===1?1:(await infer({mode:'choose',topic:keyword||lane.name,choices:options})).choice;
       if(!Number.isInteger(pick)||pick<1||pick>options.length)throw new BiliError('empty');
       choice=options[pick-1];ref={bvid:choice.bvid};
     }
-    ensure(timely);progress('read');
-    const v=await readVideo(io,ref,{account:credentials(),live:timely,quick:['comment','share','pick'].includes(mode),ffmpeg});
+    ensure(timely);progress('read');ensure(timely);
+    const v=await readVideo(io,ref,{account:credentials(),live:timely,signal,quick:['comment','share','pick'].includes(mode),ffmpeg});
+    ensure(timely);
     if(lane&&(v.restricted||block.test(v.title+' '+v.about)||badInput(v.title+' '+v.about)))throw new BiliError('empty');
     if(!keyword&&lane?.id==='math'&&mathFocus.test(topic)&&!mathFocus.test(v.title+' '+v.about))throw new BiliError('empty');
     const source={video:v,link:{url:linkOf(v),title:v.title},via:choice?.indexOnly?'index':choice?'feed':'link',lane:lane?.name||''};
@@ -194,5 +205,5 @@ export function createReader({io,model,exa,credentials=()=>null,now=Date.now,ffm
     const ok=out&&!looksSecret(out)&&!deniedWords.test(out)&&!/(?:https?:|www\.|b23\.tv|BV[A-Za-z0-9]{10}|[\u0000\u202a-\u202e\u2066-\u2069])/i.test(out);
     return {...source,note:publicText(res.note,100),out:ok?out.slice(0,mode==='watch'?1280:200):''};
   }
-  return {run,clear(){cache.clear();}};
+  return {run,clear(){generation++;cache.clear();}};
 }

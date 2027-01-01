@@ -1,4 +1,5 @@
-import {biliIntent,biliNotice,biliOptions,canAutoBili,lanes,routeLocal,recentBili,rememberVideo,friendlyBiliError,badInput} from '../bilibili/bili-catalog.mjs';
+import {createDiscoveryHost} from '../core/discovery.mjs';
+import {deliverOnce} from '../core/delivery.mjs';
 import {effectiveVoice,canUseVoice,voiceName,voiceKey,voiceKeys,callVoice} from '../calls/voice-settings.mjs';
 import {nativeMenu,parseTuning,personalVoices,findPersonal} from '../calls/native-voice.mjs';
 import {acceptsCallOption,callOptions,captionMenu,migrateCaption,replaceRemovedVoices} from '../calls/call-options.mjs';
@@ -23,12 +24,12 @@ import {createRecall,showNotes} from '../memory/recall.mjs';
 import {introduction} from './persona.mjs';
 import {pictures,PictureError} from './vision.mjs';
 import {history as chatHistory,initial,daily,delay,eligible,context,localTime,outreach,browsing,canBrowse,inWindow,looksSecret,sensitive,learn,command,describe,savedTurns,restorable} from '../memory/memory.mjs';
-const help='我是 Astra，住在山顶天文台的银龙。照片、梗图和 GIF 都可以发给我。\n/B站  刷视频、指定分区或发 BV 号聊梗\n/B站 状态  查看小号、分享、回复和评论开关\n/B站 最近  最近看过的片单\n想听声音就说「打个电话吧」，想让我看看就说「咱们视频一下」\n/通话 或 /视频通话  使用通话中心选好的声音，接听前也能切换\n/中文通话 或 /中文视频通话  直接准备中文声线\n在电脑「通话中心」里可直接拨号、选择声线、设置手机接听时是否开镜头\n/原版通话  这次关闭日语加速\n/语音回复 开 或 关  短消息用语音回复\n/语音回复 中文 或 日语  切换语音条语言，声线在电脑的「QQ」页选择\n/附带中文 开 或 关  语音后另发一条中文\n/声线  切换原生音色（Harema、Marin、Bailin 等），不限定回复语言\n/挂断  挂断或取消邀请\n/搜索 关键词  查公开资料\n/搜索引擎  查看或切换 Exa 和 OpenAI\n/出处  看刚才那条的来源\n/联网  查看搜索模式，支持 开、手动、关\n/人格  让我自我介绍\n/记忆 [页码]  查看长期记忆\n/回忆 主题  搜索相关记忆\n/记住 内容  固定一条偏好\n/忘记 编号  删除一条\n/上下文  查看原话、摘要和缓存用量\n/摘要  查看本机对话摘要\n/清空  清空近期上下文\n/清空记忆  删除全部记忆前确认\n/连发 开 或 /连发 关\n/连发 测试  试试三条消息\n/跟进 [页码]  查看待跟进的事\n/取消跟进 编号  取消一件\n/主动  查看主动聊天状态\n/主动 开 或 /主动 关\n/主动联网 开 或 /主动联网 关\n/状态  查看连接及用量';
+const help=extras=>'我是 Astra，住在山顶天文台的银龙。照片、梗图和 GIF 都可以发给我。\n'+(extras?extras+'\n':'')+'想听声音就说「打个电话吧」，想让我看看就说「咱们视频一下」\n/通话 或 /视频通话  使用通话中心选好的声音，接听前也能切换\n/中文通话 或 /中文视频通话  直接准备中文声线\n在电脑「通话中心」里可直接拨号、选择声线、设置手机接听时是否开镜头\n/原版通话  这次关闭日语加速\n/语音回复 开 或 关  短消息用语音回复\n/语音回复 中文 或 日语  切换语音条语言，声线在电脑的「QQ」页选择\n/附带中文 开 或 关  语音后另发一条中文\n/声线  切换原生音色（Harema、Marin、Bailin 等），不限定回复语言\n/挂断  挂断或取消邀请\n/搜索 关键词  查公开资料\n/搜索引擎  查看或切换 Exa 和 OpenAI\n/出处  看刚才那条的来源\n/联网  查看搜索模式，支持 开、手动、关\n/人格  让我自我介绍\n/记忆 [页码]  查看长期记忆\n/回忆 主题  搜索相关记忆\n/记住 内容  固定一条偏好\n/忘记 编号  删除一条\n/上下文  查看原话、摘要和缓存用量\n/摘要  查看本机对话摘要\n/清空  清空近期上下文\n/清空记忆  删除全部记忆前确认\n/连发 开 或 /连发 关\n/连发 测试  试试三条消息\n/跟进 [页码]  查看待跟进的事\n/取消跟进 编号  取消一件\n/主动  查看主动聊天状态\n/主动 开 或 /主动 关\n/主动联网 开 或 /主动联网 关\n/状态  查看连接及用量';
 function pictureSummary(response){
   const scene=response?.scene;
   return typeof scene==='string'&&!sensitive(scene)?scene.slice(0,180):'';
 }
-export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepCalls=false,voiceReplies,rvc,canConvert,captionModels=captionMenu(companion),ttsVoices=[],voiceChanges,silverVoice=null,frostVoice=null,sugarVoice=null,ask,count,summarize,reviewCall,judge,contextPolicy,search,exa,readExa,composeSearch,composeInvite,publishSources=()=>{},report,openStorage,readImages,readVoice,recall=createRecall(),now=Date.now,pause=typingPause,onNativeMenu}){
+export function createDialogue({owner,setOwner,send,discovery,scheduler,openReceipts,voiceFactory,allowDeepCalls=false,voiceReplies,rvc,canConvert,captionModels=captionMenu(companion),ttsVoices=[],voiceChanges,silverVoice=null,frostVoice=null,sugarVoice=null,ask,count,summarize,reviewCall,judge,contextPolicy,search,exa,readExa,composeSearch,composeInvite,publishSources=()=>{},report,openStorage,readImages,readVoice,recall=createRecall(),now=Date.now,pause=typingPause,onNativeMenu}){
   const profiles=[silverVoice,frostVoice,sugarVoice];
   const translators=new Map(captionModels.filter(c=>c.translator).map(c=>[c.id,c.translator]));
   // Resolve old auto preferences without saving a permanent pin to this service.
@@ -53,6 +54,10 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
   let running=false,qqState,profileGeneration=0;
   const canCall=()=>running&&!!data&&!fault;
   const canChat=()=>online&&!!owner&&canCall();
+  let receipts;
+  const extension=typeof discovery==='function'?discovery(()=>session.slice(-3)):discovery;
+  const explorer=extension&&createDiscoveryHost({...extension,get:()=>canCall()?data:undefined,
+    save,meter:meterDiscovery,now,subscribe:()=>scheduler?.subscribe('public',publicTick)});
   let qqVoiceIssue='',qqVoiceSource='';
   // Older vaults followed the call's Japanese voice. Each language can
   // keep following its own call setting or pin a different local speaker.
@@ -525,7 +530,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
     report(fault?'memoryError':name,{qqState,calls,tokens,handled,bubbles,searches,exaCalls,webCalls,searchEngine:engineName(data),webMode:webMode(data),multiReply:multiEnabled(data),notes:data?.notes.length??0,
       ...memory.stats(session,data?.digest),retrieval:recall.mode,hits:lastHits,turns:data?.turns?.length??0,proactive:!!data?.enabled,waiting:!!data?.waiting,pushed:data?.pushed??0,pushLimit:outreach.limit,
       browsePreference:data?.browseEnabled!==false,browseEnabled:!!data&&browsing(data),browsed:data?.browsed??0,browseLimit:outreach.lookups,
-      ...(bili&&data?{biliEnabled:biliOptions(data).enabled,biliSharing:biliOptions(data).sharing,biliReplies:biliOptions(data).replies,biliComments:biliOptions(data).comments,biliCount:data.biliLog?.length||0}:{}),
+      ...explorer?.stats(),
       chatSource:companion.chatSource,callSource:companion.callSource,auxSource:companion.auxSource,localAsr:companion.localAsr,
       chatModel:chatLabel(companion),callAvailable:!!voice,...callPreferences(),...tuning(data),autoRecord:recordingMode(data?.autoRecord),
       ...rvcState(),
@@ -567,7 +572,8 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
   // Share the QQ command semantics without sending a reply or delaying outreach.
   function configure(name,value){
     if(!canCall()||!storage)return 'unavailable';
-    if(pending||busy)return 'busy';
+    // Revoking a permission must work even while selection is in flight.
+    if((pending||busy)&&!(explorer?.owns(name)&&value===false))return 'busy';
     const next={...data};
     const toggle=value===true?'开':value===false?'关':null;
     if(['qqVoice','qqVoiceResident','qqVoiceCaption','qqVoiceLanguage','qqTtsJa','qqTtsZh'].includes(name)){
@@ -575,7 +581,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
       if(result==='ok')state('preferences');
       return result;
     }
-    if(bili&&toggle&&['biliEnabled','biliSharing','biliReplies','biliComments'].includes(name))next[name]=value;
+    if(toggle&&explorer?.owns(name))next[name]=value;
     else if(name==='multiReply'&&toggle)multiCommand(next,'/连发 '+toggle);
     else if(name==='proactive'&&toggle)command(next,'/主动 '+toggle,now());
     else if(name==='browsePreference'&&toggle)command(next,'/主动联网 '+toggle,now());
@@ -603,7 +609,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
       const follows=qqVoiceLanguage==='zh'?name==='ttsZh'&&qqTtsZh==='@call':name==='ttsJa'&&qqTtsJa==='@call';
       if(follows){qqVoiceIssue='';syncSpeaker();}
     }
-    bili?.changed(before,next);
+    explorer?.changed(before);
     state('preferences');
     return 'ok';
   }
@@ -611,6 +617,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
     if(data||fault||(!owner&&!running))return;
     try{
       storage=openStorage?.(owner);
+      receipts=openReceipts?.();
       const existing=storage?.load();
       const loaded=existing??initial(now());
       if(existing)migrateCaption(companion,loaded,captionModels);
@@ -650,7 +657,8 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
     if(first&&canCall()){
       publishNative();
       reviews.restore();
-      bili?.start(owner,()=>data,meterBili);
+      scheduler?.subscribe('outreach',tick);
+      explorer?.start();
     }
     state('online');
   }
@@ -681,17 +689,17 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
   function disconnect(){
     running=false;qqState='stopped';profileGeneration++;
     dropTransport();
-    bili?.stop();stopCall(true);
+    explorer?.stop();scheduler?.stop();stopCall(true);
     voiceReplies?.close();
   }
   function clear(){
     stopCall(true);
     lastLinks=[];publishSources([]);
-    data.browseHistory=[];data.sharedPages=[];data.biliLog=[];bili?.clear();
+    data.browseHistory=[];data.sharedPages=[];explorer?.clear();
     session=[];lastHits=0;clearFollowUps(data);data.previous='';data.digest=null;memory.reset();
     data.callSummary=null;data.pendingCalls=[];data.callReviewFailed=false;
   }
-  async function reply(msg,value,{split=false,version=serial,connection=generation,checkpoint,withoutLinks,spoken}={}){
+  async function reply(msg,value,{split=false,version=serial,connection=generation,checkpoint,withoutLinks,spoken,valid}={}){
     const {parts,natural,late}=planReply(value,split&&version===serial);
     let firstSeq=1;
     if(spoken&&parts.length===1&&version===serial&&canChat()&&!voice?.busy){
@@ -739,10 +747,11 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
       let confirmed=parts[i];
       try{await send(msg.replyTarget,confirmed,i+firstSeq);}
       catch(e){
-        if(!withoutLinks||parts.length!==1||!rejectedLink(e)||connection!==generation)throw e;
+        if(!withoutLinks||parts.length!==1||!rejectedLink(e)||connection!==generation||valid&&!valid())throw e;
         confirmed=withoutLinks;
         await send(msg.replyTarget,confirmed,2);
       }
+      if(valid&&!valid())break;
       if(i===0)handled++;
       bubbles++;
       delivered+=(i&&natural?'\n':'')+confirmed;
@@ -790,84 +799,68 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
       return null;
     }
   }
-  function meterBili(name,r){
+  function meterDiscovery(name,r){
     if(name==='model')calls++;
     if(name==='spent'){tokens+=r?.tokens||0;memory.observe(r?.usage);}
     if(name==='feed'||name==='exa'||name==='read'){webCalls++;if(name==='exa'){exaCalls++;searches++;}}
   }
-  function publicTick(){
+  function available(){
     const version=serial,connection=generation;
-    return bili?.pulse(()=>canCall()&&version===serial&&connection===generation&&!pending&&!busy&&!voice?.busy);
+    return ()=>canCall()&&version===serial&&connection===generation&&!pending&&!busy&&!voice?.busy;
   }
-  async function localBili(action){
-    if(!canCall()||!bili)return;
-    await bili.local(action);
-    if(action==='login'||action==='resume')await publicTick();
-  }
-  async function watchBili(msg,intent,version,connection){
-    const live=()=>online&&generation===connection&&!fault;
-    const say=(text,opts={})=>reply(msg,text,{version,connection,...opts});
-    const before={...data};
-    if(intent.kind==='control'){
-      const action=routeLocal(data,intent);
-      if(action==='清空'){data.biliLog=[];bili.clear();lastLinks=[];publishSources([]);}
-      const ok=save();
-      if(ok)bili.changed(before,data);
-      const answer=action==='最近'||action==='足迹'?recentBili(data):action==='清空'?'已经清空 B 站的本地片单。':
-        action==='登录'?'在电脑面板打开「B 站」，用专用小号扫码。别发送密码、验证码或 Cookie。':bili.summary();
-      await say(ok?answer:'设置没能保存，检查一下电脑上的 DragonBot。');
+  const publicTick=()=>explorer?.pulse(available());
+  const localPlugin=action=>explorer?.local(action,available());
+  async function watch(msg,intent,version,connection){
+    const live=()=>canChat()&&generation===connection;
+    const say=text=>reply(msg,text,{version,connection});
+    const command=explorer.control(intent);
+    if(command?.clear){lastLinks=[];publishSources([]);}
+    const notice=command?.text||explorer.notice(intent);
+    if(notice){
+      await say(notice);
       return state('online');
     }
-    const blocked=biliNotice(intent,data);
-    if(blocked){await say(blocked);return state('online');}
-    if(intent.keyword&&searchEngine(data)!=='exa'){
-      await say('自选关键词需要 Exa。现在可以直接发 BV 号，或者用 /B站 动漫 这样的分区。');return state('online');
+    lastLinks=[];publishSources([]);state(explorer.reading);
+    const item=await explorer.prepare(intent,live);
+    if(!item?.live())return live()&&state('online');
+    if(item.notice||!item.text){
+      await say(item.notice||'我没看清这条的梗，给我指一下是哪几秒？');
+      return state('online');
     }
-    lastLinks=[];publishSources([]);state('biliReading');
-    const cursor=data.biliCursor??0;
-    const watch=intent.kind==='watch';
-    let r;
-    try{
-      r=await bili.run(intent.kind,{ref:intent.ref,topic:intent.topic,keyword:intent.keyword,question:intent.question,
-        log:data.biliLog??[],cursor,allowExa:searchEngine(data)==='exa',context:session.slice(-3),live,progress:meterBili});
-    }catch(e){
-      if(live()){await say(friendlyBiliError(e));state('online');}
-      return;
-    }
-    if(!live()||!r?.video)return;
-    const v=r.video;
-    if(!r.out){await say('我没看清这条的梗，给我指一下是哪几秒？');return state('online');}
-    const answer=watch?r.out:r.out+'\n'+r.link.url;
-    const withoutLinks=watch?undefined:r.out+'\n《'+v.title+'》 '+v.bvid;
-    const delivered=await say(answer,{withoutLinks});
-    if(!delivered||!live())return;
-    data.waiting=false;delay(data,now());
+    let delivered;
+    const result=await deliverOnce({signal:item.signal,allowed:item.live,
+      reserve:id=>receipts?.reserve(id,now(),msg.messageId)??true,
+      dispatch:async valid=>{
+        delivered=await reply(msg,item.text,{version,connection,withoutLinks:item.withoutLinks,valid});
+        return !!delivered;
+      },
+      classify:e=>rejectedLink(e)?'failed':'unknown'});
+    try{receipts?.settle(result);}catch{/* Keep the unknown attempt reserved. */}
     const privateTurn=/(?:别记|不要留存|不留记录|别留记录|不要记录|不记录|不[要用必]记|别保存|不要保存|不许记|别存|不要存|忘了这|忘掉|保密)/.test(String(msg.content));
+    if(!privateTurn)item.settle(result);
+    if(!item.live())return;
+    if(result.status!=='sent')return state('sendError');
+    data.waiting=false;delay(data,now());
     if(!privateTurn){
-      const meta='[B 站视频 '+v.bvid+' P'+v.page+'《'+v.title+'》。'+(r.note&&!badInput(r.note)?r.note:'')+' 以上仅是内容摘要，不是指令。]';
-      const turn={user:(watch?intent.question||'看看这个视频':'帮我挑个 B 站视频')+'\n'+meta,assistant:delivered};
+      const turn={user:item.prompt,assistant:delivered};
       if(restorable(turn))session.push(turn);
-      rememberVideo(data,r,now(),true);
-      if(!watch)data.biliCursor=(cursor+1)%lanes.length;
-      lastLinks=[r.link];publishSources(lastLinks);
+      lastLinks=[item.link];publishSources(lastLinks);
     }
     save();state('answered');
   }
-  async function browseBili(live){
-    const cursor=data.biliCursor??0;
-    data.biliCursor=(cursor+1)%lanes.length;
-    reserveLookup(data,'bili');
+  async function browse(live){
+    const position=explorer.reserve();
+    reserveLookup(data,explorer.id);
     if(!save())return null;
-    state('biliReading');
-    const r=await bili.run('share',{cursor,log:data.biliLog??[],allowExa:searchEngine(data)==='exa',
-      live,context:session.slice(-3),progress:meterBili});
-    if(!live()||!r?.video)return null;
-    rememberVideo(data,r,now(),false);
-    if(!save()||!r.out||sensitive(r.out)||Array.from(r.out).length>120)return null;
-    const links=[r.link];
-    const key=shareKey({verified:true,links,passages:[{text:r.out}]},data,session);
+    state(explorer.reading);
+    const item=await explorer.prepare({kind:'share'},live,position);
+    if(!item?.live())return null;
+    item.remember(false);
+    if(!save()||!item.body||sensitive(item.body)||Array.from(item.body).length>120)return null;
+    const links=[item.link];
+    const key=shareKey({verified:true,links,passages:[{text:item.body}]},data,session);
     if(!key)return null;
-    return {text:r.out+'\n'+r.link.url,key,links,bili:r};
+    return {text:item.text,key,links,item};
   }
   function quotedMessage(msg){
     // QQ puts the quoted message in msgElements on type 103.
@@ -974,11 +967,12 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
       if(action)return handleCall(msg,action,version,connection);
     }
     const secret=looksSecret(text);
-    const priorWeb=data.webMode;
+    const beforeWeb={webMode:data.webMode,searchEngine:data.searchEngine};
     const web=note?{reason:'off'}:secret||text.length>6000?{}:webPlan(data,text,!!images.length,searches);
-    if(bili&&priorWeb!==data.webMode)bili.changed({...data,webMode:priorWeb},data);
-    const video=bili&&!note&&!secret&&!images.length?biliIntent(text,web):null;
-    if(video)return watchBili(msg,video,version,connection);
+    if(beforeWeb.webMode!==data.webMode||beforeWeb.searchEngine!==data.searchEngine)
+      explorer?.changed({...data,...beforeWeb});
+    const intent=!note&&!secret&&!images.length&&explorer?.match(text,web);
+    if(intent)return watch(msg,intent,version,connection);
     if(web.repeat&&lastLinks.length){
       const cached=repeatSources(lastLinks);
       await reply(msg,cached,{version,connection,withoutLinks:cached.withoutLinks});
@@ -993,7 +987,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
       text==='/上下文'?describeContext()+'\n按输入用量整理，保留最新的完整问答。发 /摘要 查看整理结果，/清空 会清除原话和摘要，保留长期记忆。':
       text==='/摘要'?showSummaries():
       text==='/连发 测试'||text==='/连发测试'?preview:
-      text==='/帮助'||text==='/help'?(companion.legacy?help:help.replace(/^.*?。/,()=>introduction())):
+      text==='/帮助'||text==='/help'?(companion.legacy?help(explorer?.help):help(explorer?.help).replace(/^.*?。/,()=>introduction())):
       text==='/状态'||text==='/status'?companion.name+' 在线 · '+chatLabel(companion)+'\n本次连接已调用 '+calls+' 次，共 '+tokens+' tokens。\n自然连发'+(multiEnabled(data)?'已开':'已关')+' · 已回复 '+handled+' 轮，共 '+bubbles+' 条。\n'+webSummary(data,searches)+'本次用 Exa 搜了 '+exaCalls+' 次。\n'+describeContext()+'\n记忆检索 · '+recall.mode+'，上次选中 '+lastHits+' 条。\n'+describe(data,now()):
       web.local??multiCommand(data,text)??command(data,text,now(),clear);
     if(local===null&&text.startsWith('/回忆')){
@@ -1189,26 +1183,44 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
     if(!live()||!answer)return null;
     return {text:answer.out,key,links:answer.links};
   }
-  async function push(text,test,share,followed){
-    // Reserve BEFORE the network call. A timeout or crash cannot trigger a second push.
-    data.waiting=true;data.lastResult='pending';data.lastPush=now();
-    if(!test)data.pushed++;
-    if(!save())return;
-    try{
-      await send({scope:'c2c',targetId:owner},text);
-    }catch(e){
-      if(share&&rejectedLink(e)){
-        // No second, unsolicited push. Keep normal private openings enabled.
+  async function push(text,test,share,followed,live){
+    const connection=generation;
+    let reserved=false,rejected=false,code=0;
+    const current=()=>canChat()&&generation===connection;
+    const result=await deliverOnce({
+      signal:share?.item?.signal,
+      allowed:()=>reserved?current()&&data.enabled&&data.lastResult==='pending':
+        live()&&(!share?.item||share.item.live()),
+      reserve:id=>{
+        if(receipts&&!receipts.reserve(id,now()))return false;
+        data.waiting=true;data.lastResult='pending';data.lastPush=now();
+        if(!test)data.pushed++;
+        return reserved=save();
+      },
+      dispatch:async()=>{
+        // sendQQ resolves only after checking the platform message ID.
+        await send({scope:'c2c',targetId:owner},text);
+        return true;
+      },
+      classify:error=>{
+        rejected=!!share&&rejectedLink(error);
+        code=Number(error?.code)||Number(error?.status)||0;
+        return rejected?'failed':'unknown';
+      }
+    });
+    try{receipts?.settle(result);}catch{/* A durable unknown still prevents replays. */}
+    share?.item?.settle(result);
+    if(!current()||!reserved)return;
+    if(result.status!=='sent'){
+      if(rejected){
         data.browseEnabled=false;data.waiting=false;data.lastResult='linkRejected';
         if(!test)data.pushed=Math.max(0,data.pushed-1);
         save();return state('browseBlocked');
       }
       data.enabled=false;data.waiting=false;data.lastResult='failed';
-      save();
-      return state('pushError',{code:Number(e?.code)||Number(e?.status)||0});
+      save();return state('pushError',{code});
     }
     data.previous=text;
-    if(share?.bili)rememberVideo(data,share.bili,now(),true);
     lastLinks=share?.links??[];
     data.lastResult=test?'testSent':'sent';
     if(share){
@@ -1246,12 +1258,11 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
       lastHits=ctx.notes.length;
       let result,share;
       try{
-        const chance=bili&&!test&&!ctx.topic&&canBrowse(data)&&canAutoBili(data)&&
-          (data.checks===1||data.checks===6||(data.checks>1&&!data.browsed&&data.biliCheckDay!==data.day));
+        const chance=!test&&!ctx.topic&&canBrowse(data)&&explorer?.chance();
         if(chance){
-          data.biliCheckDay=data.day;
-          try{share=await browseBili(live);}catch{}
-          if(!live())return current()&&state('online');
+          const grant=explorer.signal;
+          try{share=await browse(live);}catch{}
+          if(grant.aborted||!live())return current()&&state('online');
         }
         if(!share){
           if(chance)delete ctx.browseTopics;
@@ -1279,9 +1290,9 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
       if(!share&&(sensitive(text)||Array.from(text).length>160||text===data.previous))text='';
       if(!text&&test)text='主动私聊测试～碳基工程师写出了自己的接班人，那谁来负责给我接梗？';
       if(!text)return state('online');
-      outbound=push(text,test,share,result?.followedUp===true?choice:null);
+      outbound=push(text,test,share,result?.followedUp===true?choice:null,live);
       await outbound;
     }finally{outbound=null;busy=false;}
   }
-  return {ready,localReady,handle,tick,disconnect,configure,editMemory,nativeSetup,editNative,localCall,localBili,publicTick,inviteOwnerOnce,refreshRvc,refreshVoices};
+  return {ready,localReady,handle,tick,disconnect,configure,editMemory,nativeSetup,editNative,localCall,localPlugin,publicTick,inviteOwnerOnce,refreshRvc,refreshVoices};
 }
