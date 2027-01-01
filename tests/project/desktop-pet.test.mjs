@@ -1,9 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {projectRoot} from '../../src/paths.mjs';
-import {wakeMatcher,voiceGate} from '../../src/desktop-wake.mjs';
-import {createPet} from '../../web/studio/pet.js';
+import {projectRoot} from '../../platform/paths.mjs';
+import {wakeMatcher,voiceGate} from '../../providers/asr/desktop-wake.mjs';
+import {createPet} from '../../apps/call/studio/pet.js';
 
 test('wake phrases match one complete utterance, including SenseVoice number formatting',()=>{
   const match=wakeMatcher(['你好银龙','你好大肥鱼','你好银龙二号']);

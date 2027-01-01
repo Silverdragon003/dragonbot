@@ -4,9 +4,9 @@ import {createHash} from 'node:crypto';
 import {existsSync,mkdirSync,mkdtempSync,rmSync,readdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {openReferenceLibrary,parseWav} from '../../src/calls/voice-import.mjs';
-import {installReferenceLibrary,referenceCatalog,referenceFor} from '../../src/calls/voice-paths.mjs';
-import {acceptsCallOption,callOptions} from '../../src/calls/call-options.mjs';
+import {openReferenceLibrary,parseWav} from '../../providers/tts/voice-import.mjs';
+import {installReferenceLibrary,referenceCatalog,referenceFor} from '../../providers/tts/voice-paths.mjs';
+import {acceptsCallOption,callOptions} from '../../providers/realtime/call-options.mjs';
 
 function wave({rate=16000,seconds=2,channels=1,codec=1,bits=16,change=0}={}){
   const frame=channels*bits/8;

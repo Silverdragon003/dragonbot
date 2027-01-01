@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto';
 import {join} from 'node:path';
 import {readFileSync,writeFileSync,mkdirSync,existsSync,lstatSync} from 'node:fs';
 import {unzipSync} from 'fflate';
-import {localRoot} from '../src/paths.mjs';
+import {localRoot} from '../platform/paths.mjs';
 import {download} from './setup/files.mjs';
 
 const version='1.0.4443.33';

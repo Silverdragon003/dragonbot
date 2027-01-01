@@ -49,7 +49,7 @@ const write=(path,content)=>{
   mkdirSync(dirname(file),{recursive:true});
   writeFileSync(file,content,{flag:'wx'});
 };
-const source=name=>readFileSync(join(scripts,name),'utf8').replaceAll("'../src/","'../../src/").replaceAll("'../desktop/","'../../desktop/");
+const source=name=>readFileSync(join(scripts,name),'utf8').replace(/'\.\.\/(?=(?:apps|providers|platform|core|sdk|plugins|src|desktop)\/)/g,"'../../");
 try{
   for(const [name,data] of Object.entries(unzipSync(baseline))){
     if(name.endsWith('/'))continue;
@@ -61,7 +61,7 @@ try{
         'const host=window.chrome?.webview||window.dragonPetBridge;'));
     }else write('old/'+name,data);
   }
-  let fixture=replace(source('call-fixture.mjs'),"'../../src/calls/live.mjs'","'./old/src/calls/live.mjs'");
+  let fixture=replace(source('call-fixture.mjs'),"'../../apps/call/live.mjs'","'./old/src/calls/live.mjs'");
   fixture=replace(fixture,'measure?timingVoice(','measure?legacyVoice(');
   write('call-fixture.mjs',fixture+'\n'+legacyVoice.toString()+'\n');
   const timing=source('call-timing-fixture.mjs');

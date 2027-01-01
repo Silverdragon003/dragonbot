@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto';
 import {existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {basename, isAbsolute, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {projectRoot,silverDragon,blueWhale} from '../src/paths.mjs';
+import {projectRoot,silverDragon,blueWhale} from '../platform/paths.mjs';
 
 // Repository metadata, never a valid manifest entry or installed file.
 export const ciWorkflow = '.github/workflows/test.yml';
@@ -12,7 +12,7 @@ const allowedRoots = new Set([
   'package.json', 'package-lock.json', '安装环境.cmd', '启动 DragonBot.cmd', '更新 DragonBot.cmd'
 ]);
 const allowedFolders = new Set([
-  'assets', 'core', 'desktop', 'docs', 'plugins', 'prompts', 'scripts', 'sdk', 'skills', 'src', 'tests', 'voice', 'web'
+  'apps', 'assets', 'core', 'desktop', 'docs', 'platform', 'plugins', 'providers', 'prompts', 'scripts', 'sdk', 'skills', 'src', 'tests', 'voice', 'web'
 ]);
 // Only these reviewed assets may leave the machine. A private replacement
 // with the same filename must not silently end up in the archive.
@@ -34,8 +34,8 @@ export function checkPath(path) {
         /^(?:node_modules|local|dist|__pycache__|cache|logs|models|data|recordings)$/i.test(p)) ||
       !(assets.has(path) || path === 'core/package.json' || /^(?:core|sdk)\/[\w\/-]+\.d\.mts$/.test(path) || path === 'src/memory/engine/BGE-LICENSE.txt' ||
         path === 'scripts/container/Dockerfile' || path === 'voice/style-presets.json' || path === 'scripts/source-files.json' || /^scripts\/setup\/(?:models\.json|asr-lock\.json|pypi-files\.json|requirements-(?:zh|ja|breeze)\.txt)$/.test(path) ||
-        /^(?:src\/memory\/engine|desktop\/electron)\/package(?:-lock)?\.json$/.test(path) ||
-        /^web\/manage\/(?:package(?:-lock)?\.json|tsconfig\.json|[a-zA-Z0-9_/-]+\.tsx?)$/.test(path) ||
+        /^(?:src\/memory\/engine|apps\/desktop)\/package(?:-lock)?\.json$/.test(path) ||
+        /^apps\/web\/(?:package(?:-lock)?\.json|tsconfig\.json|[a-zA-Z0-9_/-]+\.tsx?)$/.test(path) ||
         /\.(?:md|mjs|js|html|css|py|ps1|xaml)$/.test(path))) {
     throw Error('不允许导出的路径 ' + path);
   }

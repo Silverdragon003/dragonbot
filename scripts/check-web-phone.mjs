@@ -1,4 +1,4 @@
-// Run after building web/manage. Standalone loopback-only check using a fresh
+// Run after building apps/web. Standalone loopback-only check using a fresh
 // offline host, the real pairing QR and independent desktop/mobile browsers.
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
@@ -14,8 +14,8 @@ import QRCode from 'qrcode-terminal/vendor/QRCode/index.js';
 import levels from 'qrcode-terminal/vendor/QRCode/QRErrorCorrectLevel.js';
 import QRUtil from 'qrcode-terminal/vendor/QRCode/QRUtil.js';
 import QRRSBlock from 'qrcode-terminal/vendor/QRCode/QRRSBlock.js';
-import {startHost} from '../src/server/host.mjs';
-import {createPortal} from '../src/server/portal.mjs';
+import {startHost} from '../apps/server/host.mjs';
+import {createPortal} from '../apps/server/portal.mjs';
 
 const {chromium}=createRequire(import.meta.url)(process.env.DRAGONBOT_PLAYWRIGHT||'playwright');
 const executablePath=process.env.DRAGONBOT_BROWSER||[

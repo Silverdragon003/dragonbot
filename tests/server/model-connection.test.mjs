@@ -3,8 +3,8 @@ import {mkdirSync,mkdtempSync,readFileSync,readdirSync,realpathSync,rmSync,write
 import {tmpdir} from 'node:os';
 import {basename,dirname,join} from 'node:path';
 import {test} from 'node:test';
-import {modelConnection} from '../../src/server/catalog.mjs';
-import {createManagement} from '../../src/server/management.mjs';
+import {modelConnection} from '../../apps/server/catalog.mjs';
+import {createManagement} from '../../apps/server/management.mjs';
 
 const desktop={remote:false,id:'desktop'};
 const phone={remote:true,id:'phone',grants:{astra:['read','edit','call','memory']}};

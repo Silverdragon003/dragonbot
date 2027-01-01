@@ -5,10 +5,10 @@ import {copyFileSync,existsSync,mkdirSync,mkdtempSync,readFileSync,rmSync,writeF
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {checkPath,collect} from '../../scripts/source.mjs';
-import {projectRoot,silverDragon,blueWhale} from '../../src/paths.mjs';
-import {readVoicePaths,referenceFor,referenceCatalog} from '../../src/calls/voice-paths.mjs';
-import {openReferenceLibrary} from '../../src/calls/voice-import.mjs';
-import {acceptsCallOption,callOptions,replaceRemovedVoices} from '../../src/calls/call-options.mjs';
+import {projectRoot,silverDragon,blueWhale} from '../../platform/paths.mjs';
+import {readVoicePaths,referenceFor,referenceCatalog} from '../../providers/tts/voice-paths.mjs';
+import {openReferenceLibrary} from '../../providers/tts/voice-import.mjs';
+import {acceptsCallOption,callOptions,replaceRemovedVoices} from '../../providers/realtime/call-options.mjs';
 
 const asset=join(projectRoot,silverDragon.asset);
 function sandbox(t){

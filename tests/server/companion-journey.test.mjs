@@ -6,9 +6,9 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {Worker} from 'node:worker_threads';
-import {profileDir} from '../../src/companion.mjs';
-import {openVault} from '../../src/memory/vault.mjs';
-import {createSupervisor} from '../../src/server/supervisor.mjs';
+import {profileDir} from '../../providers/profile.mjs';
+import {openVault} from '../../platform/storage/vault.mjs';
+import {createSupervisor} from '../../apps/server/supervisor.mjs';
 
 const primary='astra',other='b'.repeat(32);
 const clock=new Date(2027,0,1,10).getTime(),hour=3600000;

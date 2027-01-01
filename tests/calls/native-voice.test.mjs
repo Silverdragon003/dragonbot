@@ -1,14 +1,14 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
-import {createDialogue} from '../../src/chat/dialogue.mjs';
-import {initial} from '../../src/memory/memory.mjs';
-import {liveSession,connectLive,voiceModel} from '../../src/calls/live-model.mjs';
-import {canUseVoice,callVoice,voiceKey} from '../../src/calls/voice-settings.mjs';
-import {nativeStudio} from '../../src/calls/native-studio.mjs';
+import {createDialogue} from '../../apps/server/dialogue.mjs';
+import {initial} from '../../core/memory/memory.mjs';
+import {liveSession,connectLive,voiceModel} from '../../providers/realtime/live-model.mjs';
+import {canUseVoice,callVoice,voiceKey} from '../../providers/realtime/voice-settings.mjs';
+import {nativeStudio} from '../../providers/realtime/native-studio.mjs';
 import {stockCatalog,tuningDefaults,parseTuning,designSpec,makeVoice,nativeOutput,nativeMenu,
-  adjustGain,personalVoices} from '../../src/calls/native-voice.mjs';
-import {previewSession,liveClip,convertClip,createNativePreview} from '../../src/calls/native-preview.mjs';
+  adjustGain,personalVoices} from '../../providers/realtime/native-voice.mjs';
+import {previewSession,liveClip,convertClip,createNativePreview} from '../../providers/realtime/native-preview.mjs';
 
 const tuning={gain:6,eagerness:'high',pace:1,pitch:-2,tone:'calm',style:'温柔地说，稍带笑意'};
 const choice='shida',text='你好呀，今天过得怎么样？';

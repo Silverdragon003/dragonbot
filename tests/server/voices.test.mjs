@@ -4,10 +4,10 @@ import {randomBytes} from 'node:crypto';
 import {existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {replaceRemovedVoices} from '../../src/calls/call-options.mjs';
-import {profileDir} from '../../src/companion.mjs';
-import {openProfiles} from '../../src/server/profiles.mjs';
-import {createVoiceSync} from '../../src/server/voices.mjs';
+import {replaceRemovedVoices} from '../../providers/realtime/call-options.mjs';
+import {profileDir} from '../../providers/profile.mjs';
+import {openProfiles} from '../../apps/server/profiles.mjs';
+import {createVoiceSync} from '../../apps/server/voices.mjs';
 
 function fixture(t){
   const root=mkdtempSync(join(tmpdir(),'dragon-voice-sync-'));

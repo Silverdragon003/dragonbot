@@ -3,12 +3,12 @@
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
 import {parentPort,workerData} from 'node:worker_threads';
-import {createCalls} from '../../src/calls/live.mjs';
-import {createDialogue} from '../../src/chat/dialogue.mjs';
-import {openReceipts} from '../../src/chat/receipts.mjs';
-import {sendQQ} from '../../src/chat/replies.mjs';
-import {installCompanion,profileDir} from '../../src/companion.mjs';
-import {companionScope,openVault} from '../../src/memory/vault.mjs';
+import {createCalls} from '../../apps/call/live.mjs';
+import {createDialogue} from '../../apps/server/dialogue.mjs';
+import {openReceipts} from '../../platform/storage/receipts.mjs';
+import {sendQQ} from '../../plugins/qq/replies.mjs';
+import {installCompanion,profileDir} from '../../providers/profile.mjs';
+import {companionScope,openVault} from '../../platform/storage/vault.mjs';
 
 const {profile,owner,root,clock,key,answers}=workerData;
 assert.equal(process.env.DRAGONBOT_MANAGED_ROOT,root);

@@ -70,9 +70,9 @@ jobs:
         run: |
           node scripts/source.mjs
           npm ci --ignore-scripts --no-audit --no-fund
-          npm ci --prefix web/manage --ignore-scripts --no-audit --no-fund
-          npm run check --prefix web/manage
-          node web/manage/build.mjs
+          npm ci --prefix apps/web --ignore-scripts --no-audit --no-fund
+          npm run check --prefix apps/web
+          node apps/web/build.mjs
       - name: Run host, platform and desktop tests
         if: runner.os != 'Windows'
         run: node --test --test-concurrency=1 "tests/server/*.test.mjs" "tests/desktop/*.test.mjs" "tests/platform/*.test.mjs"
@@ -93,8 +93,8 @@ jobs:
         run: |
           cd dist/client/DragonBot-*-desktop
           npm ci --ignore-scripts --no-audit --no-fund
-          npm ci --prefix desktop/electron --ignore-scripts --no-audit --no-fund
-          npm run runtime --prefix desktop/electron
+          npm ci --prefix apps/desktop --ignore-scripts --no-audit --no-fund
+          npm run runtime --prefix apps/desktop
       - name: Exercise sandboxed windows with virtual media
         run: |
           cd dist/client/DragonBot-*-desktop

@@ -6,8 +6,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createConnection} from 'node:net';
 import {once} from 'node:events';
-import {openControl,sendControl} from '../../src/server/control.mjs';
-import {createProtection} from '../../src/platform/protection.mjs';
+import {openControl,sendControl} from '../../apps/server/control.mjs';
+import {createProtection} from '../../platform/runtime/protection.mjs';
 
 test('only the current host can be controlled, guessed commands and stale pipe records have no effect',async()=>{
   const base=mkdtempSync(join(realpathSync.native(tmpdir()),'db3-pipe-'));

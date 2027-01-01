@@ -4,9 +4,9 @@ import {createHash,randomBytes} from 'node:crypto';
 import {linkSync,mkdirSync,mkdtempSync,renameSync,rmSync,symlinkSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {openVault} from '../../src/memory/vault.mjs';
-import {createDialogue} from '../../src/chat/dialogue.mjs';
-import {rvcCatalog,rvcMenu,rvcOptions,rvcSelection,setRvcOption} from '../../src/calls/rvc-settings.mjs';
+import {openVault} from '../../platform/storage/vault.mjs';
+import {createDialogue} from '../../apps/server/dialogue.mjs';
+import {rvcCatalog,rvcMenu,rvcOptions,rvcSelection,setRvcOption} from '../../providers/conversion/rvc-settings.mjs';
 
 function fixture(t){
   const root=mkdtempSync(join(tmpdir(),'astra-rvc-'));

@@ -9,9 +9,9 @@ import {contained,download,save,sha256} from '../../scripts/setup/files.mjs';
 import {installDeps} from '../../scripts/setup/npm.mjs';
 import {linkRvc} from '../../scripts/setup/rvc.mjs';
 import {chineseVoiceStatus,installTts,modelFiles} from '../../scripts/setup/tts.mjs';
-import {readVoicePaths,referenceFor} from '../../src/calls/voice-paths.mjs';
-import {rvcCatalog,rvcSelection} from '../../src/calls/rvc-settings.mjs';
-import {asrFiles,qwenAsrFiles} from '../../src/calls/local-asr.mjs';
+import {readVoicePaths,referenceFor} from '../../providers/tts/voice-paths.mjs';
+import {rvcCatalog,rvcSelection} from '../../providers/conversion/rvc-settings.mjs';
+import {asrFiles,qwenAsrFiles} from '../../providers/asr/local-asr.mjs';
 
 function scratch(t){
   const root=mkdtempSync(join(tmpdir(),'dragonbot 安装 [test] '));

@@ -4,13 +4,13 @@ import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {projectRoot} from '../../src/paths.mjs';
-import {installCompanion,parseCompanion,profileDir} from '../../src/companion.mjs';
-import {createDialogue} from '../../src/chat/dialogue.mjs';
-import {introduction,persona} from '../../src/chat/persona.mjs';
-import {voicePersona} from '../../src/calls/voice-settings.mjs';
-import {phoneAnswer} from '../../src/chat/model.mjs';
-import {configureProvider,forCall} from '../../src/chat/provider.mjs';
+import {projectRoot} from '../../platform/paths.mjs';
+import {installCompanion,parseCompanion,profileDir} from '../../providers/profile.mjs';
+import {createDialogue} from '../../apps/server/dialogue.mjs';
+import {introduction,persona} from '../../providers/llm/persona.mjs';
+import {voicePersona} from '../../providers/realtime/voice-settings.mjs';
+import {phoneAnswer} from '../../providers/llm/model.mjs';
+import {configureProvider,forCall} from '../../providers/llm/provider.mjs';
 
 const sheet=name=>readFileSync(join(projectRoot,'prompts',name+'.md'),'utf8').trim();
 const personality=sheet('大肥鱼'),voiceStyle=sheet('大肥鱼语音');
@@ -267,9 +267,9 @@ function promptSnapshots(t,profile){
   const probe=String.raw`
     import {mkdirSync,writeFileSync,unlinkSync} from 'node:fs';
     import {join} from 'node:path';
-    import {installCompanion} from './src/companion.mjs';
-    import {persona,introduction} from './src/chat/persona.mjs';
-    import {voicePersona} from './src/calls/voice-settings.mjs';
+    import {installCompanion} from './providers/profile.mjs';
+    import {persona,introduction} from './providers/llm/persona.mjs';
+    import {voicePersona} from './providers/realtime/voice-settings.mjs';
     const dir=join(process.env.ASTRA_QQ_LOCAL,'prompts');
     mkdirSync(dir);
     installCompanion(JSON.parse(process.argv[1]));

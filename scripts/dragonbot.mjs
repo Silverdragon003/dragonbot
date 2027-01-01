@@ -1,9 +1,9 @@
 import {parseArgs} from 'node:util';
 import {isAbsolute} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {startHost,preview,transition,identify} from '../src/server/host.mjs';
-import {sendControl} from '../src/server/control.mjs';
-import {fault} from '../src/server/worker.mjs';
+import {startHost,preview,transition,identify} from '../apps/server/host.mjs';
+import {sendControl} from '../apps/server/control.mjs';
+import {fault} from '../apps/server/worker.mjs';
 
 const help=[
   'DragonBot 3.0 预览版 · 默认不联网，不替换 Windows 面板',
@@ -22,7 +22,7 @@ const help=[
   '旧档切换前请先正常退出原程序。--online 允许连接已配置的服务，--handoff 明确交还待整理的通话。'
 ].join('\n');
 const hints={
-  buildRequired:'请先构建 3.0 面板。运行 npm ci --prefix web/manage --ignore-scripts 和 node web/manage/build.mjs。',
+  buildRequired:'请先构建 3.0 面板。运行 npm ci --prefix apps/web --ignore-scripts 和 node apps/web/build.mjs。',
   path:'请提供数据目录的绝对路径。',invalid:'参数不正确。运行 help 查看用法。',confirm:'请先阅读切换说明，再用 --confirm 明确确认。',
   busy:'后台或数据目录正忙。请先保存编辑，结束通话或正常退出旧版。',calling:'请先结束通话。',offline:'没有找到可用的后台。',
   locked:process.platform==='win32'?'不能解密或验证原有档案，未覆盖数据。':'档案无法解密。请检查 DRAGONBOT_MASTER_KEY_FILE、32 字节密钥及 0600 权限。',unsafe:'未能确认独占或路径安全，请检查后台、更新器和数据目录。',
@@ -57,7 +57,7 @@ export async function run(args,{print=value=>console.log(typeof value==='string'
   const location=identify(options);
   if(action==='init-key'){
     if(location.kind!=='separate'||location.marked)throw fault('locked');
-    const {initializeMasterKey}=await import('../src/platform/protection.mjs');
+    const {initializeMasterKey}=await import('../platform/runtime/protection.mjs');
     initializeMasterKey({root:location.root});
     return print('已生成独立主密钥。请将它与档案分开备份，丢失后不能恢复记忆。');
   }
@@ -85,7 +85,7 @@ export async function run(args,{print=value=>console.log(typeof value==='string'
       close:()=>Promise.allSettled([portal?.close(),desktop?.close()]),
       async dispatch(body){
         if(typeof body?.action==='string'&&body.action.startsWith('desktop-')){
-          const {createDesktopControl}=await import('../src/server/desktop.mjs');
+          const {createDesktopControl}=await import('../apps/server/desktop.mjs');
           desktop??=createDesktopControl(api);
           if(body.action==='desktop-link'){
             // Only accept a window URL that a running companion just issued.
@@ -102,7 +102,7 @@ export async function run(args,{print=value=>console.log(typeof value==='string'
           }
           return desktop.dispatch(body);
         }
-        const {createPortal}=await import('../src/server/portal.mjs');
+        const {createPortal}=await import('../apps/server/portal.mjs');
         portal??=createPortal(api);
         return portal.dispatch(body);
       }

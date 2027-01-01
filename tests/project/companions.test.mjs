@@ -6,8 +6,8 @@ import {spawnSync} from 'node:child_process';
 import {join} from 'node:path';
 import * as modules from 'node:module';
 import {randomBytes} from 'node:crypto';
-import {projectRoot} from '../../src/paths.mjs';
-import {companionScope,openVault} from '../../src/memory/vault.mjs';
+import {projectRoot} from '../../platform/paths.mjs';
+import {companionScope,openVault} from '../../platform/storage/vault.mjs';
 
 function storage(t){
   const root=mkdtempSync(join(tmpdir(),'companion-scope-'));

@@ -5,7 +5,7 @@ import {copyFileSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,rmSync,write
 import {dirname,join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {pathToFileURL} from 'node:url';
-import {projectRoot} from '../../src/paths.mjs';
+import {projectRoot} from '../../platform/paths.mjs';
 import {shippedFile} from '../../scripts/portable/verify.mjs';
 
 function fixture(t){
@@ -20,14 +20,14 @@ test('A moved portable app resolves its own user data without changing a normal 
   mkdirSync(profile);
   for(const edition of ['source','lite','full']){
     const root=join(base,edition,'app');
-    mkdirSync(join(root,'src'),{recursive:true});
-    copyFileSync(join(projectRoot,'src/paths.mjs'),join(root,'src/paths.mjs'));
+    mkdirSync(join(root,'platform'),{recursive:true});
+    copyFileSync(join(projectRoot,'platform/paths.mjs'),join(root,'platform/paths.mjs'));
     if(edition!=='source'){
       mkdirSync(join(root,'runtime'));
       writeFileSync(join(root,'runtime/portable.json'),JSON.stringify({format:1,edition}));
     }
     const result=spawnSync(process.execPath,['--input-type=module','-e',
-      'import {dataRoot,localRoot} from '+JSON.stringify(pathToFileURL(join(root,'src/paths.mjs')).href)+
+      'import {dataRoot,localRoot} from '+JSON.stringify(pathToFileURL(join(root,'platform/paths.mjs')).href)+
       ';console.log(JSON.stringify([dataRoot(),localRoot,process.env.LOCALAPPDATA]))'],{
       env:{SystemRoot:process.env.SystemRoot??'',LOCALAPPDATA:profile},cwd:base,windowsHide:true,encoding:'utf8'
     });
@@ -180,18 +180,17 @@ for other, full in [(files, False), ({}, True), (set(files)-{next(iter(expected)
 
 test('Portable Breeze can initialize the Windows torch cache without inheriting the login',t=>{
   const base=fixture(t);
-  const root=join(base,'app'),calls=join(root,'src','calls');
+  const root=join(base,'app'),calls=join(root,'providers','tts');
   mkdirSync(calls,{recursive:true});
   mkdirSync(join(root,'runtime'));
   writeFileSync(join(root,'runtime','portable.json'),'{"format":1,"edition":"full"}');
-  for(const path of ['src/paths.mjs','src/calls/live-speech.mjs','src/calls/tts-models.mjs',
-    'src/calls/tts-adapters.mjs','src/calls/voice-contract.mjs','core/audio/voice-contract.mjs',
+  for(const path of ['platform/paths.mjs','providers/tts/live-speech.mjs','providers/tts/tts-models.mjs',
+    'providers/tts/tts-adapters.mjs','providers/tts/voice-contract.mjs','core/audio/voice-contract.mjs',
     'core/memory/transfer.mjs','core/memory/guards.mjs',
-    'src/calls/voice-styles.mjs','src/desktop-import.mjs','src/memory/guards.mjs','voice/style-presets.json']){
+    'providers/tts/voice-styles.mjs','platform/imports.mjs','core/memory/guards.mjs','voice/style-presets.json']){
     mkdirSync(dirname(join(root,path)),{recursive:true});
     copyFileSync(join(projectRoot,path),join(root,path));
   }
-  writeFileSync(join(calls,'call-options.mjs'),"export const defaults={ttsZh:'whale'};");
   writeFileSync(join(calls,'voice-paths.mjs'),[
     'export const voicePaths={},hasEngine=()=>true,breezeHome=null,modelAvailability=null;',
     "export const referenceFor=id=>({id,refText:'你好',ttsModels:{zh:id==='whale'?'breeze':'breeze-int4'}});",

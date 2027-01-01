@@ -2,7 +2,7 @@ import {createInterface} from 'node:readline';
 import {existsSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {projectRoot} from '../src/paths.mjs';
+import {projectRoot} from '../platform/paths.mjs';
 import {components,installComponent} from './setup/components.mjs';
 import {installDeps,npmRunner,pinRuntime} from './setup/npm.mjs';
 import {run} from './setup/files.mjs';

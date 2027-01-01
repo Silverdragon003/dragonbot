@@ -4,8 +4,8 @@ import {mkdtempSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {setTimeout as delay} from 'node:timers/promises';
-import {createSupervisor} from '../../src/server/supervisor.mjs';
-import {childEnvironment,launchBridge} from '../../src/server/worker.mjs';
+import {createSupervisor} from '../../apps/server/supervisor.mjs';
+import {childEnvironment,launchBridge} from '../../apps/server/worker.mjs';
 
 const first='astra',second='7'.repeat(32);
 function fixture(t){

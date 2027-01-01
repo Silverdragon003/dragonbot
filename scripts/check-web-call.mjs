@@ -1,4 +1,4 @@
-// Optional, offline browser check. Build web/manage first. Point
+// Optional, offline browser check. Build apps/web first. Point
 // DRAGONBOT_PLAYWRIGHT at a local Playwright package if it is not installed
 // here. No user profile, microphone, camera, model, tunnel or QQ is needed.
 import assert from 'node:assert/strict';

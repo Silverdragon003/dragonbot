@@ -5,9 +5,9 @@ import {mkdtempSync,readdirSync,rmdirSync,unlinkSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {setImmediate as tick} from 'node:timers/promises';
-import {createDialogue} from '../../src/chat/dialogue.mjs';
-import {openVault} from '../../src/memory/vault.mjs';
-import {cameraMode,createCalls} from '../../src/calls/live.mjs';
+import {createDialogue} from '../../apps/server/dialogue.mjs';
+import {openVault} from '../../platform/storage/vault.mjs';
+import {cameraMode,createCalls} from '../../apps/call/live.mjs';
 
 test('legacy routing remains available for opt-in tests while desktop calls use Live across cold starts',async t=>{
   const dir=mkdtempSync(join(tmpdir(),'astra-settings-')),key=randomBytes(32);

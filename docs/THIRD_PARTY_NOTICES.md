@@ -32,7 +32,7 @@ DragonBot 将两套形象的贴图和绑定打包，在通话中接入口型、�
 
 ## 语音与记忆模型
 
-推理代码、权重和配套模型可能采用不同许可。下表对应安装器的[配音模型清单](../scripts/setup/models.json)和[识别模型来源](../src/calls/local-asr.mjs)。
+推理代码、权重和配套模型可能采用不同许可。下表对应安装器的[配音模型清单](../scripts/setup/models.json)和[识别模型来源](../providers/asr/local-asr.mjs)。
 
 | 组件 | 许可与核对位置 |
 | --- | --- |
@@ -44,7 +44,7 @@ DragonBot 将两套形象的贴图和绑定打包，在通话中接入口型、�
 
 ## 软件依赖
 
-- **3.0 管理页**　预览包的 `web/manage/dist/app.js` 开头保留 React、React DOM、Scheduler 和 Lucide React 的完整许可及版权声明。桌面运行库通过 Electron 的安装程序单独获取，安装后可在 `desktop/electron/node_modules/electron/dist` 查看运行库随附声明。
+- **3.0 管理页**　预览包的 `apps/web/dist/app.js` 开头保留 React、React DOM、Scheduler 和 Lucide React 的完整许可及版权声明。桌面运行库通过 Electron 的安装程序单独获取，安装后可在 `apps/desktop/node_modules/electron/dist` 查看运行库随附声明。
 
 - **QQ 接入**　`@tencent-connect/qqbot-nodejs` 采用 MIT。`qrcode-terminal` 附有 Apache-2.0 许可，其中 `vendor/QRCode/` 的代码另有 MIT 声明。
 - **QQ 语音解码**　[`silk-wasm`](https://github.com/idranme/silk-wasm)（© 2024 idranme）附有 MIT 许可，见 `node_modules/silk-wasm/LICENSE`。

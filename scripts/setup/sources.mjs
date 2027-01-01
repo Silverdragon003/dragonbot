@@ -2,8 +2,8 @@
 // It never changes package manager preferences or runtime API endpoints.
 import {existsSync,readFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {asrFiles,qwenAsrFiles} from '../../src/calls/local-asr.mjs';
-import {projectRoot} from '../../src/paths.mjs';
+import {asrFiles,qwenAsrFiles} from '../../providers/asr/local-asr.mjs';
+import {projectRoot} from '../../platform/paths.mjs';
 
 export const depot=join(projectRoot,'offline');
 export const sourceNames=Object.freeze({auto:'自动选源',cn:'国内镜像优先',official:'仅官方源',offline:'仅离线文件'});

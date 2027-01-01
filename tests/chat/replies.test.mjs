@@ -6,10 +6,10 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {QQBot} from '@tencent-connect/qqbot-nodejs';
 import {dispatchEvent} from '@tencent-connect/qqbot-nodejs/protocol';
-import {createDialogue} from '../../src/chat/dialogue.mjs';
-import {answer} from '../../src/chat/model.mjs';
-import {openVault} from '../../src/memory/vault.mjs';
-import {planReply,preview,pauseMs,typingPause,sendQQ} from '../../src/chat/replies.mjs';
+import {createDialogue} from '../../apps/server/dialogue.mjs';
+import {answer} from '../../providers/llm/model.mjs';
+import {openVault} from '../../platform/storage/vault.mjs';
+import {planReply,preview,pauseMs,typingPause,sendQQ} from '../../plugins/qq/replies.mjs';
 
 const three={out:'等一下',more:['你把椅子怎么了？','……借我开一圈。'],late:true,tokens:45};
 const msg=(content,messageId='a',id='owner',kind='c2c')=>({

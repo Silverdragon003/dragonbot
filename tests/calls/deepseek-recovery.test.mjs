@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {installCompanion} from '../../src/companion.mjs';
-import {phoneAnswer} from '../../src/chat/model.mjs';
-import {configureProvider,forCall} from '../../src/chat/provider.mjs';
-import {history,initial} from '../../src/memory/memory.mjs';
-import {createDialogue} from '../../src/chat/dialogue.mjs';
+import {installCompanion} from '../../providers/profile.mjs';
+import {phoneAnswer} from '../../providers/llm/model.mjs';
+import {configureProvider,forCall} from '../../providers/llm/provider.mjs';
+import {history,initial} from '../../core/memory/memory.mjs';
+import {createDialogue} from '../../apps/server/dialogue.mjs';
 
 installCompanion({id:'d'.repeat(32),name:'小蓝',personality:'虚构的伙伴',voiceStyle:'轻快',
   chatSource:'api',callSource:'deepseek',auxSource:'api',auxModel:'other-fixture'});

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {resolve} from 'node:path';
-import {createPets,panelUpdate} from '../../desktop/electron/pets.mjs';
+import {createPets,panelUpdate} from '../../apps/desktop/pets.mjs';
 
 const a='astra',b='b'.repeat(32);
 const home=resolve('simulated-resources');

@@ -1,14 +1,14 @@
 // Offline regression suite. A fake transport handles every read and write.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {BiliError,createTransport,videoRef,parseVideoLink,readVideo,shotPlan,validLogin,sessionCookies,linkOf} from '../../src/bilibili/bili-web.mjs';
-import {biliOptions,biliNotice,biliIntent,createReader,rememberVideo,routeLocal,canAutoBili,recentBili,lanes} from '../../src/bilibili/bili-catalog.mjs';
-import {createBili,noticeOf,postText,socialLimit} from '../../src/bilibili/bili.mjs';
-import {createDialogue} from '../../src/chat/dialogue.mjs';
-import {createBiliPlugin} from '../../src/bilibili/plugin.mjs';
-import {createBiliModel} from '../../src/bilibili/bili-model.mjs';
-import {request} from '../../src/chat/provider.mjs';
-import {looksSecret,initial} from '../../src/memory/memory.mjs';
+import {BiliError,createTransport,videoRef,parseVideoLink,readVideo,shotPlan,validLogin,sessionCookies,linkOf} from '../../plugins/bilibili/bili-web.mjs';
+import {biliOptions,biliNotice,biliIntent,createReader,rememberVideo,routeLocal,canAutoBili,recentBili,lanes} from '../../plugins/bilibili/bili-catalog.mjs';
+import {createBili,noticeOf,postText,socialLimit} from '../../plugins/bilibili/bili.mjs';
+import {createDialogue} from '../../apps/server/dialogue.mjs';
+import {createBiliPlugin} from '../../plugins/bilibili/plugin.mjs';
+import {createBiliModel} from '../../plugins/bilibili/bili-model.mjs';
+import {request} from '../../providers/llm/provider.mjs';
+import {looksSecret,initial} from '../../core/memory/memory.mjs';
 
 const bvid='BV1pGnn67EC2',aid=101,mid=42;
 const account={SESSDATA:'mock-session-test',bili_jct:'0123456789abcdef0123456789abcdef',DedeUserID:String(mid)};

@@ -2,7 +2,7 @@ import childProcess from 'node:child_process';
 import {isAbsolute} from 'node:path';
 import {buffer} from 'node:stream/consumers';
 import {fileURLToPath} from 'node:url';
-import {maxPcm,startAsr} from '../../src/calls/local-asr.mjs';
+import {maxPcm,startAsr} from '../../providers/asr/local-asr.mjs';
 
 const file=fileURLToPath(import.meta.url),second=16000*2,seconds=120;
 const bad=()=>Error('invalid voice note');

@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {installCompanion} from '../../src/companion.mjs';
-import {createDialogue} from '../../src/chat/dialogue.mjs';
-import {answer,phoneAnswer} from '../../src/chat/model.mjs';
-import {forCall,subscriptionProvider} from '../../src/chat/provider.mjs';
-import {initial} from '../../src/memory/memory.mjs';
-import {CodexSession} from '../../src/subscription/codex.mjs';
-import {createPhoneSession} from '../../src/subscription/text.mjs';
+import {installCompanion} from '../../providers/profile.mjs';
+import {createDialogue} from '../../apps/server/dialogue.mjs';
+import {answer,phoneAnswer} from '../../providers/llm/model.mjs';
+import {forCall,subscriptionProvider} from '../../providers/llm/provider.mjs';
+import {initial} from '../../core/memory/memory.mjs';
+import {CodexSession} from '../../providers/subscription/codex.mjs';
+import {createPhoneSession} from '../../providers/subscription/text.mjs';
 
 installCompanion({id:'c'.repeat(32),name:'小满',personality:'虚构的旅伴',localAsr:true,
   chatSource:'api',callSource:'subscription',voiceModel:'test-voice',voiceEffort:'low'});

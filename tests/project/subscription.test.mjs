@@ -7,21 +7,22 @@ import {randomBytes} from 'node:crypto';
 import {runInNewContext} from 'node:vm';
 import {spawnSync} from 'node:child_process';
 import {setTimeout as wait} from 'node:timers/promises';
-import {projectRoot} from '../../src/paths.mjs';
-import {createAuxReactions} from '../../src/calls/aux-reaction.mjs';
-import {reactionFeed} from '../../src/calls/reply-cues.mjs';
-import {parseCompanion,installCompanion,chatLabel,contextPolicy} from '../../src/companion.mjs';
-import {subscriptionBudget,subscriptionOptions} from '../../src/subscription/options.mjs';
-import {threshold} from '../../src/memory/context.mjs';
-import {createProvider,subscriptionProvider,forCall,inSubscriptionCall,request} from '../../src/chat/provider.mjs';
-import {captionMenu,sightPolicy} from '../../src/calls/call-options.mjs';
-import {CodexSession,classify,cleanEnvironment,checkSubscription,subscriptionModels} from '../../src/subscription/codex.mjs';
-import {textTurn,subscriptionText,describeFrame} from '../../src/subscription/text.mjs';
-import {liveCaption} from '../../src/chat/model.mjs';
-import {connectSubscription,subscriptionSight,voiceSetup} from '../../src/subscription/voice.mjs';
-import {createCalls} from '../../src/calls/live.mjs';
-import {liveConversation} from '../../src/calls/live-japanese.mjs';
-import {nativeMenu} from '../../src/calls/native-voice.mjs';
+import {projectRoot} from '../../platform/paths.mjs';
+import {createAuxReactions} from '../../providers/realtime/aux-reaction.mjs';
+import {reactionFeed} from '../../core/sessions/reply-cues.mjs';
+import {parseCompanion,installCompanion,chatLabel,contextPolicy} from '../../providers/profile.mjs';
+import {subscriptionBudget,subscriptionOptions} from '../../providers/subscription/options.mjs';
+import {threshold} from '../../core/memory/context.mjs';
+import {createProvider,subscriptionProvider,forCall,inSubscriptionCall,request} from '../../providers/llm/provider.mjs';
+import {captionMenu,sightPolicy} from '../../providers/realtime/call-options.mjs';
+import {CodexSession,classify,cleanEnvironment,checkSubscription,subscriptionModels} from '../../providers/subscription/codex.mjs';
+import {textTurn,subscriptionText} from '../../providers/subscription/text.mjs';
+import {describeFrame} from '../../providers/vision/frame.mjs';
+import {liveCaption} from '../../providers/llm/model.mjs';
+import {connectSubscription,subscriptionSight,voiceSetup} from '../../providers/subscription/voice.mjs';
+import {createCalls} from '../../apps/call/live.mjs';
+import {liveConversation} from '../../apps/call/live-japanese.mjs';
+import {nativeMenu} from '../../providers/realtime/native-voice.mjs';
 
 const token=()=>randomBytes(24).toString('hex');
 const picture='data:image/jpeg;base64,/9j/2Q==';
@@ -586,7 +587,7 @@ test('the native subscription browser uses only audio WebRTC plus an authenticat
 });
 
 test('a stationary image, a muted camera, the old tick after stop and a hidden static screen do not keep spending quota',async()=>{
-  const code=readFileSync(new URL('../../web/call/live-client.js',import.meta.url),'utf8');
+  const code=readFileSync(new URL('../../apps/call/client/live-client.js',import.meta.url),'utf8');
   const body=code.slice(code.indexOf('async function grabStill('),code.indexOf('async function sendFrame('))+
     code.slice(code.indexOf('async function subscriptionView('),code.indexOf('function stopReply('));
   let color=20,time=0,shared=true,reads=0;
@@ -707,7 +708,7 @@ test('aborted, superseded and duplicate requests cannot replace a newer sighting
 });
 
 async function sightBrowser(timing,latency=0){
-  const code=readFileSync(new URL('../../web/call/live-client.js',import.meta.url),'utf8');
+  const code=readFileSync(new URL('../../apps/call/client/live-client.js',import.meta.url),'utf8');
   const body=code.slice(code.indexOf('async function grabStill('),code.indexOf('async function sendFrame('))+
     code.slice(code.indexOf('async function subscriptionView('),code.indexOf('function stopReply('));
   const timers=new Map(),sent=[];

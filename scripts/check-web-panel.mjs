@@ -1,12 +1,12 @@
-// Standalone browser check. Build web/manage first. No accounts or network required.
+// Standalone browser check. Build apps/web first. No accounts or network required.
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {randomBytes} from 'node:crypto';
 import {basename,dirname,join,resolve} from 'node:path';
 import {existsSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {startHost} from '../src/server/host.mjs';
-import {createPortal} from '../src/server/portal.mjs';
+import {startHost} from '../apps/server/host.mjs';
+import {createPortal} from '../apps/server/portal.mjs';
 
 const {chromium}=createRequire(import.meta.url)(process.env.DRAGONBOT_PLAYWRIGHT||'playwright');
 const executablePath=process.env.DRAGONBOT_BROWSER||[

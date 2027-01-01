@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {setImmediate as tick,setTimeout as wait} from 'node:timers/promises';
-import {speechGate} from '../../src/calls/live-interruption.mjs';
-import {conversation} from '../../src/calls/live-hybrid.mjs';
-import {liveJapanese} from '../../src/calls/live-japanese.mjs';
+import {speechGate} from '../../core/audio/live-interruption.mjs';
+import {conversation} from '../../apps/call/live-hybrid.mjs';
+import {liveJapanese} from '../../apps/call/live-japanese.mjs';
 
 const fragment=(i,delta,ms=200)=>({event_id:'evt'+i,delta,start_ms:i*200,end_ms:i*200+ms});
 const playing={busy:true,ja:'銀竜の宝物は、ちゃんと守るからね。'};

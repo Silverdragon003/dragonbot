@@ -28,7 +28,7 @@ function owned(name,portable){
     if(/^node_modules\/(?:@tencent-connect\/qqbot-nodejs|qrcode-terminal|ws|fflate|silk-wasm|undici|https-proxy-agent|agent-base|debug|ms)\//.test(name))return;
   }
   if(sourceRoot.has(name))return;
-  if(!/^(assets|core|desktop|docs|plugins|prompts|scripts|sdk|skills|src|tests|voice|web)\//.test(name)||
+  if(!/^(apps|assets|core|desktop|docs|platform|plugins|providers|prompts|scripts|sdk|skills|src|tests|voice|web)\//.test(name)||
     /(^|\/)(?:local|node_modules|recordings|\.env|credentials|__pycache__)(\/|$)/i.test(name))badPath();
 }
 function list(names,portable){

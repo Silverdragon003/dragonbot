@@ -4,10 +4,10 @@ import {randomBytes} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {setTimeout as wait} from 'node:timers/promises';
-import {createSpeechPool} from '../../src/calls/speech-pool.mjs';
-import {sharedSpeech,speechServer} from '../../src/calls/speech-ipc.mjs';
-import {createVoiceReplies} from '../../src/chat/voice-reply.mjs';
-import {voiceCaps,renderSpeech} from '../../src/calls/voice-contract.mjs';
+import {createSpeechPool} from '../../providers/tts/speech-pool.mjs';
+import {sharedSpeech,speechServer} from '../../providers/tts/speech-ipc.mjs';
+import {createVoiceReplies} from '../../plugins/qq/voice-reply.mjs';
+import {voiceCaps,renderSpeech} from '../../providers/tts/voice-contract.mjs';
 
 const clip=sound=>({fmt:'wav',sound,duration:820});
 async function until(predicate){
@@ -288,7 +288,7 @@ test('An independent companion process uses the same model and releases it even 
   const f=await fixture(t),resident=f.open();
   await resident.ready;
   const child=spawn(process.execPath,['--input-type=module','-e',`
-    import {sharedSpeech} from './src/calls/speech-ipc.mjs';
+    import {sharedSpeech} from './providers/tts/speech-ipc.mjs';
     let config='';
     for await(const chunk of process.stdin)config+=chunk;
     const {secret,key}=JSON.parse(config);

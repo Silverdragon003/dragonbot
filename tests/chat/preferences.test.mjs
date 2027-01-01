@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import {strict as assert} from 'node:assert';
-import {createDialogue} from '../../src/chat/dialogue.mjs';
-import {initial} from '../../src/memory/memory.mjs';
+import {createDialogue} from '../../apps/server/dialogue.mjs';
+import {initial} from '../../core/memory/memory.mjs';
 
 const clock=new Date(2026,11,17,14).getTime();
 function fixture(init={}){

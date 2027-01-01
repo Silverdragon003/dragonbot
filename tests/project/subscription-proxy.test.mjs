@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {normalizeProxy,resolveProxy} from '../../src/subscription/proxy.mjs';
+import {normalizeProxy,resolveProxy} from '../../providers/subscription/proxy.mjs';
 
 const manual=address=>({mode:'manual',address});
 const windows=settings=>({platform:'win32',readSystem:async()=>settings});

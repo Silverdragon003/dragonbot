@@ -13,7 +13,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 import {callFixture,first,second,question,answer,installSyntheticDevice,until} from './call-fixture.mjs';
 
-const require=createRequire(new URL('../desktop/electron/package.json',import.meta.url));
+const require=createRequire(new URL('../apps/desktop/package.json',import.meta.url));
 const prefix='dragonbot-desktop-check-';
 const parent=realpathSync.native(tmpdir());
 const js=async(win,script)=>{
@@ -33,7 +33,7 @@ async function launch(){
     mkdirSync(join(dir,'app','local'),{recursive:true});
     mkdirSync(join(dir,'calls'));
     if(process.env.DRAGONBOT_CHECK_AVATARS){
-      const {loadAvatar,localVersion,whaleVersion}=await import('../src/calls/avatar.mjs');
+      const {loadAvatar,localVersion,whaleVersion}=await import('../apps/call/avatar.mjs');
       for(const [id,version] of [['silver',localVersion],['whale',whaleVersion]]){
         const model=loadAvatar(resolve(process.env.DRAGONBOT_CHECK_AVATARS),id);
         assert.equal(model?.id,id);
@@ -61,7 +61,7 @@ async function launch(){
       for(const name of result.screenshots)writeFileSync(join(out,name+'.png'),readFileSync(join(dir,name+'.png')));
     }
   }finally{
-    const {sendControl}=await import('../src/server/control.mjs');
+    const {sendControl}=await import('../apps/server/control.mjs');
     await sendControl({root:join(dir,'vault'),env},{action:'stop'}).catch(()=>{});
     assert.equal(realpathSync.native(dir),dir);assert.equal(dirname(dir),parent);assert(basename(dir).startsWith(prefix));
     rmSync(dir,{recursive:true,force:true,maxRetries:12,retryDelay:150});
@@ -86,12 +86,12 @@ async function run(electron){
       if(m.level==='error'&&!m.message.includes('favicon'))errors.push(['console',m.message.slice(0,150)]);
     });
   });
-  const {openDesktop}=await import('../desktop/electron/application.mjs');
-  const {connectDesktop}=await import('../desktop/electron/launcher.mjs');
-  const {createControlClient}=await import('../src/server/control.mjs');
-  const {createDesktopControl}=await import('../src/server/desktop.mjs');
-  const {createProtection}=await import('../src/platform/protection.mjs');
-  const {loadAvatar}=await import('../src/calls/avatar.mjs');
+  const {openDesktop}=await import('../apps/desktop/application.mjs');
+  const {connectDesktop}=await import('../apps/desktop/launcher.mjs');
+  const {createControlClient}=await import('../apps/server/control.mjs');
+  const {createDesktopControl}=await import('../apps/server/desktop.mjs');
+  const {createProtection}=await import('../platform/runtime/protection.mjs');
+  const {loadAvatar}=await import('../apps/call/avatar.mjs');
   const art=process.env.DRAGONBOT_TEST_ART==='yes',noWebgl=process.env.DRAGONBOT_CHECK_NO_WEBGL==='1';
   if(noWebgl){
     // Test-only Electron dependency. Simulate a machine without graphics

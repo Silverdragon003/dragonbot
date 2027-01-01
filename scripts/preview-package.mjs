@@ -7,7 +7,7 @@ import {dirname,join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {unzipSync,zipSync} from 'fflate';
 import {collect} from './source.mjs';
-import {projectRoot} from '../src/paths.mjs';
+import {projectRoot} from '../platform/paths.mjs';
 
 const version='3.0.0-dev';
 const supported=new Set(['server','desktop','container']);
@@ -24,9 +24,9 @@ const desktopFiles=new Set(['scripts/desktop.mjs','scripts/call-fixture.mjs','sc
   'scripts/check-desktop-media.mjs','docs/3.0-桌面预览.md']);
 function selected(path,kind){
   if(kind==='container'&&path.endsWith('.ps1'))return false;
-  if(/^(assets|core|plugins|prompts|skills|src|voice|web\/(?:call|studio))\//.test(path)||shared.has(path))return true;
+  if(/^(apps\/(?:call|server)|assets|core|platform|plugins|prompts|providers|sdk|skills|src|voice)\//.test(path)||shared.has(path))return true;
   if(kind!=='container'&&path==='desktop/shortcuts.ps1')return true;
-  return kind==='desktop'&&(path.startsWith('desktop/electron/')||desktopFiles.has(path));
+  return kind==='desktop'&&(path.startsWith('apps/desktop/')||desktopFiles.has(path));
 }
 
 export function payload(kind,source,assets){
@@ -34,11 +34,11 @@ export function payload(kind,source,assets){
   const files=new Map([...source].filter(([path])=>selected(path,kind)));
   for(const path of panel){
     if(!assets.get(path)?.length)throw Error('缺少管理页面文件 '+path);
-    files.set('web/manage/dist/'+path,assets.get(path));
+    files.set('apps/web/dist/'+path,assets.get(path));
   }
-  for(const file of ['scripts/dragonbot.mjs','scripts/check-headless.mjs','src/bridge.mjs','core/index.mjs',
+  for(const file of ['scripts/dragonbot.mjs','scripts/check-headless.mjs','apps/server/bridge.mjs','core/index.mjs',
     'assets/voices/iro.wav','assets/voices/whale.wav','docs/THIRD_PARTY_NOTICES.md','docs/3.0-跨平台.md',
-    ...(kind==='desktop'?['desktop/electron/main.mjs','desktop/electron/package-lock.json']:[])]){
+    ...(kind==='desktop'?['apps/desktop/main.mjs','apps/desktop/package-lock.json']:[])]){
     if(!files.has(file))throw Error('预览包缺少 '+file);
   }
   // Keep the license text intact. The Windows installer isn't in a preview,
@@ -64,7 +64,7 @@ export function payload(kind,source,assets){
       '    npm ci --ignore-scripts','    node scripts/check-headless.mjs','',
       'Windows 使用当前用户加密。Linux 和 macOS 首次启动前，请先按[跨平台说明](docs/3.0-跨平台.md)配置档案外的主密钥。',''];
     if(kind==='desktop')steps.push('继续安装桌面运行库，在独立档案里打开面板。','',
-      '    npm ci --prefix desktop/electron --ignore-scripts','    npm run runtime --prefix desktop/electron',
+      '    npm ci --prefix apps/desktop --ignore-scripts','    npm run runtime --prefix apps/desktop',
       '    node scripts/desktop.mjs','','[桌面操作](docs/3.0-桌面预览.md)','');
     if(kind==='server')steps.push('在 Windows PowerShell 中，第一次用下面两行启动后台。','',
       "    $book = Join-Path $env:LOCALAPPDATA 'DragonBot-Preview'",
@@ -85,10 +85,10 @@ async function compile(source){
   const temp=mkdtempSync(join(realpathSync.native(tmpdir()),'db3-web-build-'));
   try{
     for(const [path,bytes] of source){
-      if(path.startsWith('web/manage/')||path==='assets/astra.ico')write(temp,path,bytes);
+      if(path.startsWith('apps/web/')||path==='assets/astra.ico')write(temp,path,bytes);
     }
-    const {buildManagement}=await import('../web/manage/build.mjs');
-    await buildManagement(join(temp,'out'),join(temp,'web/manage'));
+    const {buildManagement}=await import('../apps/web/build.mjs');
+    await buildManagement(join(temp,'out'),join(temp,'apps/web'));
     return new Map(panel.map(name=>[name,readFileSync(join(temp,'out',name))]));
   }finally{rmSync(temp,{recursive:true,force:true,maxRetries:5});}
 }

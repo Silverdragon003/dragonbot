@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 
-const source=readFileSync(new URL('../../web/call/live-mp4.js',import.meta.url),'utf8');
+const source=readFileSync(new URL('../../apps/call/client/live-mp4.js',import.meta.url),'utf8');
 const window={};
 runInNewContext(source,{window,Blob});
 const convert=window.AstraSeekableMp4;

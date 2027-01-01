@@ -6,12 +6,12 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {QQBot} from '@tencent-connect/qqbot-nodejs';
 import {dispatchEvent} from '@tencent-connect/qqbot-nodejs/protocol';
-import {webMode,webPlan,validateQuery,publicURL,readWebResult,webPayload,voicedSearch,noSources,unsafeSearch} from '../../src/search/web.mjs';
-import {answer,searchWeb,composeSearch} from '../../src/chat/model.mjs';
-import {persona} from '../../src/chat/persona.mjs';
-import {createDialogue} from '../../src/chat/dialogue.mjs';
-import {sendQQ} from '../../src/chat/replies.mjs';
-import {openVault} from '../../src/memory/vault.mjs';
+import {webMode,webPlan,validateQuery,publicURL,readWebResult,webPayload,voicedSearch,noSources,unsafeSearch} from '../../plugins/search/web.mjs';
+import {answer,searchWeb,composeSearch} from '../../providers/llm/model.mjs';
+import {persona} from '../../providers/llm/persona.mjs';
+import {createDialogue} from '../../apps/server/dialogue.mjs';
+import {sendQQ} from '../../plugins/qq/replies.mjs';
+import {openVault} from '../../platform/storage/vault.mjs';
 
 const url='https://www.example.org/official?utm_source=openai';
 const page='https://www.example.org/official';

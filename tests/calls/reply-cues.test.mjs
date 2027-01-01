@@ -2,15 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
-import {createAuxReactions} from '../../src/calls/aux-reaction.mjs';
-import {reactionFeed} from '../../src/calls/reply-cues.mjs';
-import {conversation} from '../../src/calls/live-hybrid.mjs';
-import {installCompanion} from '../../src/companion.mjs';
-import {createDialogue} from '../../src/chat/dialogue.mjs';
-import {answer} from '../../src/chat/model.mjs';
-import {configureProvider,forCall} from '../../src/chat/provider.mjs';
-import {initial} from '../../src/memory/memory.mjs';
-import {renderProfile,enabledSpecials,overrides,mapping} from '../../web/call/avatar-options.js';
+import {createAuxReactions} from '../../providers/realtime/aux-reaction.mjs';
+import {reactionFeed} from '../../core/sessions/reply-cues.mjs';
+import {conversation} from '../../apps/call/live-hybrid.mjs';
+import {installCompanion} from '../../providers/profile.mjs';
+import {createDialogue} from '../../apps/server/dialogue.mjs';
+import {answer} from '../../providers/llm/model.mjs';
+import {configureProvider,forCall} from '../../providers/llm/provider.mjs';
+import {initial} from '../../core/memory/memory.mjs';
+import {renderProfile,enabledSpecials,overrides,mapping} from '../../sdk/avatar-options.js';
 
 const rule=(name,when,side='both',enabled=true)=>({name,when,side,enabled});
 const settings={
@@ -26,7 +26,7 @@ const bindings=renderProfile(settings);
 const custom={expression:'face_1',gesture:'move_1',intensity:'medium'};
 const farewell={expression:'tender',gesture:'move_2',intensity:'low'};
 const calm={expression:'neutral',gesture:'none',intensity:'low'};
-const script=readFileSync(new URL('../../web/call/live-reactions.js',import.meta.url),'utf8');
+const script=readFileSync(new URL('../../apps/call/client/live-reactions.js',import.meta.url),'utf8');
 function player(options=cues.ids){
   const window={};let clock=0;
   runInNewContext(script,{window});

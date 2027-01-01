@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {contextPolicy,deepseekEndpoint,deepseekWindow,flash,installCompanion,officialEndpoint,parseCompanion} from '../../src/companion.mjs';
-import {configureProvider,createProvider,forCall,listModels,measureVoiceRequests,request} from '../../src/chat/provider.mjs';
-import {answer,liveCaption} from '../../src/chat/model.mjs';
-import {captionMenu} from '../../src/calls/call-options.mjs';
-import {describeFrame,frameReader} from '../../src/subscription/text.mjs';
-import {subscriptionSight} from '../../src/subscription/voice.mjs';
-import {CodexSession} from '../../src/subscription/codex.mjs';
+import {contextPolicy,deepseekEndpoint,deepseekWindow,flash,installCompanion,officialEndpoint,parseCompanion} from '../../providers/profile.mjs';
+import {configureProvider,createProvider,forCall,listModels,measureVoiceRequests,request} from '../../providers/llm/provider.mjs';
+import {answer,liveCaption} from '../../providers/llm/model.mjs';
+import {captionMenu} from '../../providers/realtime/call-options.mjs';
+import {describeFrame,frameReader} from '../../providers/vision/frame.mjs';
+import {subscriptionSight} from '../../providers/subscription/voice.mjs';
+import {CodexSession} from '../../providers/subscription/codex.mjs';
 
 const pro='deepseek-v4-pro',custom='https://fixture.invalid/api/v1';
 const sourceNames=['api','subscription','deepseek','custom'];

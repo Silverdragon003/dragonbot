@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
-import {createDialogue} from '../../src/chat/dialogue.mjs';
-import {answer} from '../../src/chat/model.mjs';
-import {initial} from '../../src/memory/memory.mjs';
-import {createRecall} from '../../src/memory/recall.mjs';
-import {liveSession,connectLive} from '../../src/calls/live-model.mjs';
-import {liveInputBudget,estimatedInput,recentCallPairs,callMemoryQuery} from '../../src/calls/live-context.mjs';
+import {createDialogue} from '../../apps/server/dialogue.mjs';
+import {answer} from '../../providers/llm/model.mjs';
+import {initial} from '../../core/memory/memory.mjs';
+import {createRecall} from '../../providers/embedding/recall.mjs';
+import {liveSession,connectLive} from '../../providers/realtime/live-model.mjs';
+import {liveInputBudget,estimatedInput,recentCallPairs,callMemoryQuery} from '../../providers/realtime/live-context.mjs';
 import {testWithBge} from '../support/bge.mjs';
 
 const pair=(user,assistant='听见啦。')=>({user,assistant});

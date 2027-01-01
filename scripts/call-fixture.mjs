@@ -57,11 +57,11 @@ async function callFixture(root,{desktopPort=0,avatar=()=>null,timing=false}={})
   mkdirSync(localRoot);
   process.env.DRAGONBOT_MANAGED_ROOT=root;
   process.env.ASTRA_QQ_LOCAL=localRoot;
-  const {createSupervisor}=await import('../src/server/supervisor.mjs');
-  const {createPortal}=await import('../src/server/portal.mjs');
-  const {createDialogue}=await import('../src/chat/dialogue.mjs');
-  const {createCalls}=await import('../src/calls/live.mjs');
-  const {openVault}=await import('../src/memory/vault.mjs');
+  const {createSupervisor}=await import('../apps/server/supervisor.mjs');
+  const {createPortal}=await import('../apps/server/portal.mjs');
+  const {createDialogue}=await import('../apps/server/dialogue.mjs');
+  const {createCalls}=await import('../apps/call/live.mjs');
+  const {openVault}=await import('../platform/storage/vault.mjs');
   const rows=[{id:first,name:'测试银龙',avatar:'silver'},{id:second,name:'测试鲸鱼',avatar:'whale'}].map(p=>({...p,enabled:true,
     chatSource:'api',callSource:'api',auxSource:'api',localAsr:true,revision:'synthetic',qqBound:false}));
   const profiles={list:()=>rows,get:id=>rows.find(r=>r.id===id)??assert.fail('unexpected profile'),

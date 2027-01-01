@@ -7,13 +7,13 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {runInNewContext} from 'node:vm';
 import {setImmediate as tick} from 'node:timers/promises';
-import {createCalls} from '../../src/calls/live.mjs';
-import {loadAvatar,localVersion} from '../../src/calls/avatar.mjs';
-import {connectLive,liveSession,listenSession,expressionTriggers} from '../../src/calls/live-model.mjs';
-import {liveConversation} from '../../src/calls/live-japanese.mjs';
+import {createCalls} from '../../apps/call/live.mjs';
+import {loadAvatar,localVersion} from '../../apps/call/avatar.mjs';
+import {connectLive,liveSession,listenSession,expressionTriggers} from '../../providers/realtime/live-model.mjs';
+import {liveConversation} from '../../apps/call/live-japanese.mjs';
 import {packModel} from '../../scripts/install-avatar.mjs';
 
-const script=name=>readFileSync(new URL('../../web/call/'+name,import.meta.url),'utf8');
+const script=name=>readFileSync(new URL('../../apps/call/client/'+name,import.meta.url),'utf8');
 const sdp='v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=fingerprint:sha-256 F1:02\r\na=ice-ufrag:ef65\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n';
 const side=n=>'session.'+n+'_transcript.delta';
 const input=side('input'),output=side('output');

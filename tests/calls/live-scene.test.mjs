@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 
-const code=readFileSync(new URL('../../web/call/live-scene.js',import.meta.url),'utf8');
+const code=readFileSync(new URL('../../apps/call/client/live-scene.js',import.meta.url),'utf8');
 const vertical=(x,y)=>x<20?45:185;
 const horizontal=(x,y)=>y<12?185:45;
 const checker=(x,y)=>(x<20)===(y<12)?185:45;

@@ -6,7 +6,7 @@ import {existsSync,lstatSync,mkdirSync,mkdtempSync,readFileSync,renameSync,rmSyn
 import {join,resolve,dirname} from 'node:path';
 import {tmpdir} from 'node:os';
 import {unzipSync} from 'fflate';
-import {cubismVersion,coreHash,frameworkHash} from '../src/calls/cubism-runtime.mjs';
+import {cubismVersion,coreHash,frameworkHash} from '../apps/call/cubism-runtime.mjs';
 
 const [archive,compiler,root,...rest]=process.argv.slice(2);
 if(!root||rest.length)throw Error('请依次指定官方 CubismSdkForWeb-5-r.6.zip、esbuild 程序及本机的 local 目录。');

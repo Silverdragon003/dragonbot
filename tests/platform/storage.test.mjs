@@ -4,8 +4,8 @@ import {chmodSync,existsSync,linkSync,lstatSync,mkdirSync,mkdtempSync,readFileSy
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {randomBytes} from 'node:crypto';
-import {createProtection,initializeMasterKey} from '../../src/platform/protection.mjs';
-import {startHost} from '../../src/server/host.mjs';
+import {createProtection,initializeMasterKey} from '../../platform/runtime/protection.mjs';
+import {startHost} from '../../apps/server/host.mjs';
 
 const windows=process.platform==='win32';
 function fixture(t){

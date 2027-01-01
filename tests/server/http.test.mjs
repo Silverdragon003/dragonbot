@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {request as httpRequest} from 'node:http';
 import {randomUUID} from 'node:crypto';
-import {createManagementHttp} from '../../src/server/http.mjs';
+import {createManagementHttp} from '../../apps/server/http.mjs';
 
 // Only the TCP endpoint below is used. The reserved DNS name is a synthetic
 // Host header for an already-terminated HTTPS proxy, never a network target.

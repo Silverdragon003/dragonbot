@@ -1,9 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
-import {installCompanion} from '../../src/companion.mjs';
-import {connectSubscription} from '../../src/subscription/voice.mjs';
-import {transcriptLedger} from '../../src/calls/live-model.mjs';
+import {installCompanion} from '../../providers/profile.mjs';
+import {connectSubscription} from '../../providers/subscription/voice.mjs';
+import {transcriptLedger} from '../../providers/realtime/live-model.mjs';
 import {transcriptLedger as ledger} from '../../core/sessions/transcript.mjs';
 
 test('the realtime adapter forwards timed speech once and aborts publication on source changes',async t=>{

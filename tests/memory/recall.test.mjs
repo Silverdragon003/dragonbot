@@ -1,10 +1,10 @@
 import {test} from 'node:test';
 import {strict as assert} from 'node:assert';
-import {createDialogue} from '../../src/chat/dialogue.mjs';
-import {initial,command,learn} from '../../src/memory/memory.mjs';
-import {createRecall} from '../../src/memory/recall.mjs';
+import {createDialogue} from '../../apps/server/dialogue.mjs';
+import {initial,command,learn} from '../../core/memory/memory.mjs';
+import {createRecall} from '../../providers/embedding/recall.mjs';
 import {testWithBge} from '../support/bge.mjs';
-import {openVault} from '../../src/memory/vault.mjs';
+import {openVault} from '../../platform/storage/vault.mjs';
 import {randomBytes} from 'node:crypto';
 import {mkdtempSync,readdirSync,readFileSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
@@ -53,7 +53,7 @@ testWithBge('Local BGE retrieves by meaning alone from a legacy vault with over 
   assert.equal(openVault(dir,key,'demo','B').load(),null);
   let encoded=0;
   const next=createRecall({loadEncoder:async()=>{
-    const {encode}=await import('../../src/memory/engine/encoder.mjs');
+    const {encode}=await import('../../providers/embedding/encoder.mjs');
     return async texts=>{encoded+=texts.length;return encode(texts);};
   }});
   assert.equal((await next.search(store.load(),'我养的宠物叫什么名字？'))[0].ref,1);

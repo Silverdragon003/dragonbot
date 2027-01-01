@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {projectRoot} from '../../src/paths.mjs';
+import {projectRoot} from '../../platform/paths.mjs';
 
 test('network proxy is bound to the settings page, dispatcher and panel shutdown',()=>{
   const panel=readFileSync(join(projectRoot,'desktop','panel.ps1'),'utf8');

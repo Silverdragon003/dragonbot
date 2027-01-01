@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {setTimeout as wait} from 'node:timers/promises';
-import {createDialogue} from '../../src/chat/dialogue.mjs';
-import {answer,countInput} from '../../src/chat/model.mjs';
-import {createVoiceReplies,voiceLine} from '../../src/chat/voice-reply.mjs';
+import {createDialogue} from '../../apps/server/dialogue.mjs';
+import {answer,countInput} from '../../providers/llm/model.mjs';
+import {createVoiceReplies,voiceLine} from '../../plugins/qq/voice-reply.mjs';
 
 const pair={out:'你怎么还醒着？',ja:'まだ起きてるの？',tone:'tease'};
 const incoming=(msgId,content='还没睡呀',targetId='owner')=>({

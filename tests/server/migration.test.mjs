@@ -5,12 +5,12 @@ import {existsSync,linkSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,realp
   rmSync,symlinkSync,truncateSync,unlinkSync,writeFileSync} from 'node:fs';
 import {basename,dirname,join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {openVault,companionScope} from '../../src/memory/vault.mjs';
-import {createProtection} from '../../src/platform/protection.mjs';
-import {openSwitchJournal,rehearse} from '../../src/server/migration.mjs';
-import {checkSnapshot,inventory,isolatedCopy} from '../../src/server/migration-snapshot.mjs';
-import {openProfiles} from '../../src/server/profiles.mjs';
-import {createSupervisor} from '../../src/server/supervisor.mjs';
+import {openVault,companionScope} from '../../platform/storage/vault.mjs';
+import {createProtection} from '../../platform/runtime/protection.mjs';
+import {openSwitchJournal,rehearse} from '../../apps/server/migration.mjs';
+import {checkSnapshot,inventory,isolatedCopy} from '../../apps/server/migration-snapshot.mjs';
+import {openProfiles} from '../../apps/server/profiles.mjs';
+import {createSupervisor} from '../../apps/server/supervisor.mjs';
 
 const json=value=>Buffer.from(JSON.stringify(value));
 const fish='6'.repeat(32);

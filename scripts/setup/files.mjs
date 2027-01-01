@@ -2,7 +2,7 @@ import {spawn,spawnSync} from 'node:child_process';
 import {createHash,randomUUID} from 'node:crypto';
 import {copyFileSync,createReadStream,existsSync,lstatSync,mkdirSync,readFileSync,renameSync,unlinkSync,writeFileSync} from 'node:fs';
 import {basename,dirname,isAbsolute,join,relative,resolve,sep} from 'node:path';
-import {projectRoot} from '../../src/paths.mjs';
+import {projectRoot} from '../../platform/paths.mjs';
 import {depot,downloadOrder,offlineHint,preferWorking,sourceMode} from './sources.mjs';
 import {formatBytes,withProgress} from './progress.mjs';
 

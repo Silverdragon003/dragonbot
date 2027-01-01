@@ -4,11 +4,11 @@ import {randomBytes} from 'node:crypto';
 import {mkdtempSync,readdirSync,readFileSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {createContext,historySize,limits,threshold,readDigest,tailStart} from '../../src/memory/context.mjs';
-import {history,initial,savedTurns} from '../../src/memory/memory.mjs';
-import {createDialogue} from '../../src/chat/dialogue.mjs';
-import {openVault} from '../../src/memory/vault.mjs';
-import {answer,countInput,summarize,frames} from '../../src/chat/model.mjs';
+import {createContext,historySize,limits,threshold,readDigest,tailStart} from '../../core/memory/context.mjs';
+import {history,initial,savedTurns} from '../../core/memory/memory.mjs';
+import {createDialogue} from '../../apps/server/dialogue.mjs';
+import {openVault} from '../../platform/storage/vault.mjs';
+import {answer,countInput,summarize,frames} from '../../providers/llm/model.mjs';
 
 const policy={...limits,window:30000,maxInput:30000,reserve:1024};
 const full=threshold(policy);

@@ -2,9 +2,9 @@ import {existsSync,lstatSync,readFileSync,readdirSync,statfsSync,unlinkSync} fro
 import {delimiter,dirname,join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {randomUUID} from 'node:crypto';
-import {breezeHome,breezeInt4Home,hasEngine,readVoicePaths,referenceFor} from '../../src/calls/voice-paths.mjs';
-import {isBreeze} from '../../src/calls/tts-models.mjs';
-import {blueWhale,projectRoot,silverDragon} from '../../src/paths.mjs';
+import {breezeHome,breezeInt4Home,hasEngine,readVoicePaths,referenceFor} from '../../providers/tts/voice-paths.mjs';
+import {isBreeze} from '../../providers/tts/tts-models.mjs';
+import {blueWhale,projectRoot,silverDragon} from '../../platform/paths.mjs';
 import {contained,download,ensureDir,matches,regular,run,save,sha256,unpack} from './files.mjs';
 import {depot,offlineHint,sourceMode,ttsModels} from './sources.mjs';
 import {preparePackages} from './pypi.mjs';

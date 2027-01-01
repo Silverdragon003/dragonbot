@@ -1,8 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {projectRoot} from '../../src/paths.mjs';
-import {nativeMenu} from '../../src/calls/native-voice.mjs';
+import {projectRoot} from '../../platform/paths.mjs';
+import {nativeMenu} from '../../providers/realtime/native-voice.mjs';
 
 test('call center owns local voice and avatar controls and shares its catalog with QQ',
   {skip:process.platform!=='win32'},()=>{

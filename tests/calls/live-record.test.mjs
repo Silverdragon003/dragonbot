@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import {setImmediate as flush} from 'node:timers/promises';
-import {createCalls} from '../../src/calls/live.mjs';
-const file=name=>readFileSync(new URL('../../web/call/'+name,import.meta.url),'utf8');
+import {createCalls} from '../../apps/call/live.mjs';
+const file=name=>readFileSync(new URL('../../apps/call/client/'+name,import.meta.url),'utf8');
 const worklet=file('live-pcm.js');
 
 test('manual and automatic recording share a 48 kHz call mix regardless of the device rate',async()=>{

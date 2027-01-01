@@ -3,8 +3,8 @@ import {strict as assert} from 'node:assert';
 import childProcess from 'node:child_process';
 import {PassThrough} from 'node:stream';
 import {encode} from 'silk-wasm';
-import {qwenAsr,maxPcm} from '../../src/calls/local-asr.mjs';
-import {transcribeVoice} from '../../src/chat/voice-note.mjs';
+import {qwenAsr,maxPcm} from '../../providers/asr/local-asr.mjs';
+import {transcribeVoice} from '../../plugins/qq/voice-note.mjs';
 
 async function silk(seconds){
   const pcm=Buffer.alloc(seconds*32000);

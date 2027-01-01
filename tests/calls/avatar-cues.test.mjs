@@ -4,10 +4,10 @@ import {EventEmitter} from 'node:events';
 import {readFileSync} from 'node:fs';
 import {randomBytes} from 'node:crypto';
 import {runInNewContext} from 'node:vm';
-import {createCalls} from '../../src/calls/live.mjs';
-import {connectLive,expressionTriggers,liveSession} from '../../src/calls/live-model.mjs';
+import {createCalls} from '../../apps/call/live.mjs';
+import {connectLive,expressionTriggers,liveSession} from '../../providers/realtime/live-model.mjs';
 import {profile,savedProfile,renderProfile,activeRules,enabledSpecials,customKey,nextCue,cueLimits,
-  mapping,overrides,emotions,gestures,langParameter} from '../../web/call/avatar-options.js';
+  mapping,overrides,emotions,gestures,langParameter} from '../../sdk/avatar-options.js';
 
 const input='session.input_transcript.delta',output='session.output_transcript.delta';
 const rule=(name,when,side='both',enabled=true)=>({name,when,side,enabled});
@@ -120,7 +120,7 @@ test('parameter cues blend, swing and stop. Preset poses use the built-in animat
   assert.deepEqual(mapping(frame,savedProfile(settings)).state,{...frame,expression:'shy',gesture:'tilt'});
 });
 
-const browserScript=readFileSync(new URL('../../web/call/live-reactions.js',import.meta.url),'utf8');
+const browserScript=readFileSync(new URL('../../apps/call/client/live-reactions.js',import.meta.url),'utf8');
 function cartoon(data=fixture(),ids=idsOf(ask(data))){
   const window={};runInNewContext(browserScript,{window});
   let now=0;

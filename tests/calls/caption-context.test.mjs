@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createCaptionContext,captionSideLimit} from '../../src/calls/caption-context.mjs';
-import {liveCaption} from '../../src/chat/model.mjs';
-import {createProvider,forCall} from '../../src/chat/provider.mjs';
-import {installCompanion,parseCompanion} from '../../src/companion.mjs';
+import {createCaptionContext,captionSideLimit} from '../../providers/realtime/caption-context.mjs';
+import {liveCaption} from '../../providers/llm/model.mjs';
+import {createProvider,forCall} from '../../providers/llm/provider.mjs';
+import {installCompanion,parseCompanion} from '../../providers/profile.mjs';
 
 function complete(context,user,assistant){
   const turn=context.begin(user);

@@ -1,10 +1,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {setImmediate as flush} from 'node:timers/promises';
-import {createDialogue} from '../../src/chat/dialogue.mjs';
-import {answer,composeInvite} from '../../src/chat/model.mjs';
-import {initial} from '../../src/memory/memory.mjs';
-import {voiceCommand,callInstructions,callChoices,callCandidate,decision,invitationLine,invitationQuestion} from '../../src/calls/call-skill.mjs';
+import {createDialogue} from '../../apps/server/dialogue.mjs';
+import {answer,composeInvite} from '../../providers/llm/model.mjs';
+import {initial} from '../../core/memory/memory.mjs';
+import {voiceCommand,callInstructions,callChoices,callCandidate,decision,invitationLine,invitationQuestion} from '../../providers/llm/call-skill.mjs';
 
 const link='https://example-astra-local.trycloudflare.com/#test-only';
 const voiceText='我不想打字了，咱俩直接用嘴聊两句呗';

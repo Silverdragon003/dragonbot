@@ -5,8 +5,8 @@ import {syncBuiltinESMExports} from 'node:module';
 import {EventEmitter} from 'node:events';
 import {resolve} from 'node:path';
 import {setImmediate as turn} from 'node:timers/promises';
-import {createTransport,readVideo} from '../../src/bilibili/bili-web.mjs';
-import {createReader} from '../../src/bilibili/bili-catalog.mjs';
+import {createTransport,readVideo} from '../../plugins/bilibili/bili-web.mjs';
+import {createReader} from '../../plugins/bilibili/bili-catalog.mjs';
 
 const account={SESSDATA:'test-session',DedeUserID:'42',bili_jct:'0123456789abcdef0123456789abcdef'};
 const post='/x/v2/reply/add',form={oid:'101',type:1,message:'窗口那边的颜色变了'};

@@ -1,8 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {deliverOnce} from '../../src/core/delivery.mjs';
-import {createBili} from '../../src/bilibili/bili.mjs';
-import {BiliError} from '../../src/bilibili/bili-web.mjs';
+import {deliverOnce} from '../../core/events/delivery.mjs';
+import {createBili} from '../../plugins/bilibili/bili.mjs';
+import {BiliError} from '../../plugins/bilibili/bili-web.mjs';
 
 // No browser, network, QQ or user vault. Both partners receive the same
 // public mention so a shared account/cache/receipt would be observable.

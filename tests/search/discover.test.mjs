@@ -1,12 +1,12 @@
 import {test} from 'node:test';
 import {strict as assert} from 'node:assert';
-import {createDialogue} from '../../src/chat/dialogue.mjs';
-import {browseTopics,browseQuery,shareKey} from '../../src/search/discover.mjs';
-import {initial,eligible,delay,outreach} from '../../src/memory/memory.mjs';
-import {answer} from '../../src/chat/model.mjs';
-import {readWebResult} from '../../src/search/web.mjs';
+import {createDialogue} from '../../apps/server/dialogue.mjs';
+import {browseTopics,browseQuery,shareKey} from '../../plugins/proactive/topics.mjs';
+import {initial,eligible,delay,outreach} from '../../core/memory/memory.mjs';
+import {answer} from '../../providers/llm/model.mjs';
+import {readWebResult} from '../../plugins/search/web.mjs';
 import {QQBot} from '@tencent-connect/qqbot-nodejs';
-import {sendQQ} from '../../src/chat/replies.mjs';
+import {sendQQ} from '../../plugins/qq/replies.mjs';
 const at=(h,m=0,d=16)=>new Date(2026,11,d,h,m).getTime();
 const page='https://observatory.example.org/images/blue-star';
 const title='天文台的新照片';

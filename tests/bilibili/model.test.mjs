@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createBiliModel} from '../../src/bilibili/bili-model.mjs';
+import {createBiliModel} from '../../plugins/bilibili/bili-model.mjs';
 
 const video={title:'机器龙收拾书架',up:'小秋',channel:'科技',about:'从颜色开始。',duration:75,
   comments:['橙色排第二格'],caption:'书都整理好了。',shots:[],cover:'data:image/jpeg;base64,YQ==',

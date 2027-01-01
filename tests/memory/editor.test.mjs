@@ -4,11 +4,11 @@ import {mkdtempSync,readdirSync,readFileSync,rmSync,writeFileSync} from 'node:fs
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {randomBytes} from 'node:crypto';
-import {createDialogue} from '../../src/chat/dialogue.mjs';
-import {initial} from '../../src/memory/memory.mjs';
-import {importMemory} from '../../src/memory/import.mjs';
-import {createRecall} from '../../src/memory/recall.mjs';
-import {openVault} from '../../src/memory/vault.mjs';
+import {createDialogue} from '../../apps/server/dialogue.mjs';
+import {initial} from '../../core/memory/memory.mjs';
+import {importMemory} from '../../platform/storage/import.mjs';
+import {createRecall} from '../../providers/embedding/recall.mjs';
+import {openVault} from '../../platform/storage/vault.mjs';
 import {testWithBge} from '../support/bge.mjs';
 
 const time=Date.now();
@@ -445,7 +445,7 @@ test('export rejects unconfirmed, stale, cross-profile and unsupported selection
   assert.deepEqual(empty.bot.editMemory(saveRequest(empty.bot.editMemory(previewRequest).revision)),{result:'empty'});
 });
 test('export skips sensitive rows and non-portable summaries without leaking contents in diagnostics',async()=>{
-  const {createMemoryEditor}=await import('../../src/memory/editor.mjs');
+  const {createMemoryEditor}=await import('../../platform/storage/editor.mjs');
   const edit=createMemoryEditor(),data=sample();
   data.notes.push({text:'地址是 http://example.com'},{text:'密码是 secret-value'});
   data.turns.push({user:'手机号是多少',assistant:'138 0000 0000'},{user:'这次别保存',assistant:'这是保密信息。'},
@@ -462,7 +462,7 @@ test('export skips sensitive rows and non-portable summaries without leaking con
   assert.deepEqual(edit(data,saveRequest(snap.revision,['digest']),1),{result:'empty'});
 });
 test('prevents partial exports beyond v2 row or UTF-8 size limits, while other sections remain available',async()=>{
-  const {createMemoryEditor}=await import('../../src/memory/editor.mjs');
+  const {createMemoryEditor}=await import('../../platform/storage/editor.mjs');
   const edit=createMemoryEditor(),data=sample();
   data.notes=Array(4097).fill({text:'星星'});
   data.turns=Array(140).fill({user:'星'.repeat(5800),assistant:'夜'.repeat(9000)});

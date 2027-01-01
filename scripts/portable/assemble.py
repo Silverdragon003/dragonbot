@@ -110,7 +110,7 @@ def finish(repo, build, out, runtime, runtime_index, full):
         required = {key: val[0] for key, val in index.items() if key.startswith('app/') and
                     (val[0] >= 5_000_000 or key.endswith(('/python.exe', '/python312._pth', '.node', '/runtime.js')) or
                      key in packages or key in ('app/desktop/panel.ps1', 'app/desktop/panel.xaml',
-                                                'app/src/bridge.mjs', 'app/src/subscription/network.mjs'))}
+                                                'app/apps/server/bridge.mjs', 'app/providers/subscription/network.mjs'))}
         marker = {'format':1, 'edition':'full' if full else 'lite', 'required':required}
         add(z, {'app/runtime/portable.json':json_bytes(marker)}, index)
         add(z, {'app/runtime/checksums.json':json_bytes(index)}, index)

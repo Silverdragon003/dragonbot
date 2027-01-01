@@ -5,13 +5,13 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {randomBytes} from 'node:crypto';
 import {runInNewContext} from 'node:vm';
-import {digest,packFiles,resourceName,openBundle} from '../../src/calls/avatar-package.mjs';
-import {avatarLibrary,avatarRuntimes,loadAvatar,readCharacter,saveCharacter} from '../../src/calls/avatar.mjs';
-import {openAvatarStudio,openAvatarPreview} from '../../src/calls/avatar-studio.mjs';
-import {cubismRuntime,cubismVersion} from '../../src/calls/cubism-runtime.mjs';
-import {createCalls} from '../../src/calls/live.mjs';
-import {expressionTriggers,liveSession} from '../../src/calls/live-model.mjs';
-import {profile,enabledSpecials,placement,mapping,overrides} from '../../web/call/avatar-options.js';
+import {digest,packFiles,resourceName,openBundle} from '../../apps/call/avatar-package.mjs';
+import {avatarLibrary,avatarRuntimes,loadAvatar,readCharacter,saveCharacter} from '../../apps/call/avatar.mjs';
+import {openAvatarStudio,openAvatarPreview} from '../../apps/call/avatar-studio.mjs';
+import {cubismRuntime,cubismVersion} from '../../apps/call/cubism-runtime.mjs';
+import {createCalls} from '../../apps/call/live.mjs';
+import {expressionTriggers,liveSession} from '../../providers/realtime/live-model.mjs';
+import {profile,enabledSpecials,placement,mapping,overrides} from '../../sdk/avatar-options.js';
 
 const data=x=>Buffer.from(JSON.stringify(x));
 const one=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aQ/8AAAAASUVORK5CYII=','base64');
@@ -158,7 +158,7 @@ test('only configured special gestures enter the existing Decisions question, wi
     assert.deepEqual(t.decisions.questions[2].choices.map(x=>x.value).slice(6),allowed);
     assert.doesNotMatch(JSON.stringify(t),/SecretTail|bad instruction|spread_wings/);
   }
-  const window={};runInNewContext(readFileSync(new URL('../../web/call/live-reactions.js',import.meta.url),'utf8'),{window});
+  const window={};runInNewContext(readFileSync(new URL('../../apps/call/client/live-reactions.js',import.meta.url),'utf8'),{window});
   const type='session.input_transcript.delta';
   for(const specials of [allowed,[]]){
     const r=window.AstraReactions({now:()=>1000,specials});r.enable(true);

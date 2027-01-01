@@ -6,9 +6,9 @@ import {setTimeout as wait} from 'node:timers/promises';
 import {once} from 'node:events';
 import {runInNewContext} from 'node:vm';
 import http from 'node:http';
-import {createCalls,hasCallLink,invitationMs} from '../../src/calls/live.mjs';
-import {createDialogue} from '../../src/chat/dialogue.mjs';
-import {initial} from '../../src/memory/memory.mjs';
+import {createCalls,hasCallLink,invitationMs} from '../../apps/call/live.mjs';
+import {createDialogue} from '../../apps/server/dialogue.mjs';
+import {initial} from '../../core/memory/memory.mjs';
 
 const key=()=>randomBytes(24).toString('hex');
 const offer='v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=fingerprint:sha-256 F1:02\r\na=ice-ufrag:ef65\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=sendonly\r\na=rtpmap:96 H264/90000\r\n';
@@ -36,7 +36,7 @@ function client(url){
 }
 
 test('fullscreen is opt-in for desktop calls and hangup only exits the session the call opened',async()=>{
-  const code=readFileSync(new URL('../../web/call/live-client.js',import.meta.url),'utf8');
+  const code=readFileSync(new URL('../../apps/call/client/live-client.js',import.meta.url),'utf8');
   const block=code.slice(code.indexOf('let callFullscreen='),code.indexOf('function setMode('));
   const button={setAttribute(k,v){this[k]=v;}};
   let phase='ready',exits=0,notice='';
@@ -67,7 +67,7 @@ test('fullscreen is opt-in for desktop calls and hangup only exits the session t
 });
 
 for(const desktop of [false,true])test((desktop?'desktop':'phone')+' visibility leaves a connected call and its topics running',()=>{
-  const code=readFileSync(new URL('../../web/call/live-client.js',import.meta.url),'utf8');
+  const code=readFileSync(new URL('../../apps/call/client/live-client.js',import.meta.url),'utf8');
   const ready=code.slice(code.indexOf('const livePicture='),code.indexOf('function liveDirection('));
   const lifecycle=code.slice(code.indexOf("window.addEventListener('pagehide'"),code.indexOf('function desktopLayout('));
   const window={addEventListener(k,v){this[k]=v;}};
@@ -104,7 +104,7 @@ for(const desktop of [false,true])test((desktop?'desktop':'phone')+' visibility 
 });
 
 test('the call page distinguishes reply, translation, synthesis and session failures without private details',()=>{
-  const code=readFileSync(new URL('../../web/call/live-client.js',import.meta.url),'utf8');
+  const code=readFileSync(new URL('../../apps/call/client/live-client.js',import.meta.url),'utf8');
   const handlers=code.slice(code.indexOf('function handleLocal('),code.indexOf('async function pollLocal('))+
     code.slice(code.indexOf('function sessionFailure('),code.indexOf('function desktopError('));
   let status,stops=0;
@@ -143,7 +143,7 @@ test('the call page distinguishes reply, translation, synthesis and session fail
 });
 
 test('a lost warm-up request is not a voice failure, and a recovered request reports the actual result',async()=>{
-  const code=readFileSync(new URL('../../web/call/live-client.js',import.meta.url),'utf8');
+  const code=readFileSync(new URL('../../apps/call/client/live-client.js',import.meta.url),'utf8');
   const warm=code.slice(code.indexOf('async function prepare('),code.indexOf('function note('));
   for(const recover of [true,false]){
     let calls=0,notice='',voice='';
@@ -163,7 +163,7 @@ test('a lost warm-up request is not a voice failure, and a recovered request rep
 });
 
 test('voice wake in the call client uses microphone only and respects denial and hidden pages',async t=>{
-  const code=readFileSync(new URL('../../web/call/live-client.js',import.meta.url),'utf8');
+  const code=readFileSync(new URL('../../apps/call/client/live-client.js',import.meta.url),'utf8');
   const clientFunctions=code.slice(code.indexOf('async function ice('),code.indexOf("$('start').onclick="))
     +code.slice(code.indexOf('function showRecordingChoice('),code.indexOf('function language('))
     +code.slice(code.indexOf('async function init()'),code.lastIndexOf('void init();'));
@@ -221,7 +221,7 @@ test('voice wake in the call client uses microphone only and respects denial and
 });
 
 test('the pet picker keeps the click gesture and restores its window before using the stream or handling cancellation',async()=>{
-  const code=readFileSync(new URL('../../web/call/live-client.js',import.meta.url),'utf8');
+  const code=readFileSync(new URL('../../apps/call/client/live-client.js',import.meta.url),'utf8');
   const handler=code.slice(code.indexOf('async function openVideo('),code.indexOf("$('camera').onclick="));
   for(const scenario of ['selected','cancelled','denied','web']){
     const events=[],picker=Promise.withResolvers();

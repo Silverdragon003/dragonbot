@@ -4,7 +4,7 @@ import {EventEmitter} from 'node:events';
 import {readFileSync} from 'node:fs';
 import {basename,join,resolve} from 'node:path';
 import {runInNewContext} from 'node:vm';
-import {createWake} from '../../desktop/electron/wake.mjs';
+import {createWake} from '../../apps/desktop/wake.mjs';
 
 const person=(id,word)=>({id,name:'private name',enabled:true,ready:true,callAvailable:true,asr:true,
   run:'generation-1',call:{phase:'idle'},options:{show:true,listen:true,word}});
@@ -263,7 +263,7 @@ function renderer({worklet=false,delay=false}={}){
     async resume(){}
     async close(){this.closed=true;}
   }
-  const script=name=>readFileSync(new URL('../../desktop/electron/'+name,import.meta.url),'utf8');
+  const script=name=>readFileSync(new URL('../../apps/desktop/'+name,import.meta.url),'utf8');
   runInNewContext(script('wake-preload.js'),{
     require:name=>{assert.equal(name,'electron');return {ipcRenderer:ipc};},
     window:{addEventListener(){}},location:{href:'file:///test/wake-capture.html'},URL,navigator:{mediaDevices},AudioContext,

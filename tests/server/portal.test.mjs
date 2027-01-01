@@ -6,10 +6,10 @@ import {randomUUID} from 'node:crypto';
 import {mkdtempSync,realpathSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {basename,dirname,join} from 'node:path';
-import {createMemoryEditor} from '../../src/memory/editor.mjs';
-import {createPortal} from '../../src/server/portal.mjs';
-import {openProfiles} from '../../src/server/profiles.mjs';
-import {createSupervisor} from '../../src/server/supervisor.mjs';
+import {createMemoryEditor} from '../../platform/storage/editor.mjs';
+import {createPortal} from '../../apps/server/portal.mjs';
+import {openProfiles} from '../../apps/server/profiles.mjs';
+import {createSupervisor} from '../../apps/server/supervisor.mjs';
 
 // End-to-end through the real listener, router, operation store, settings,
 // profile adapter and supervisor. No real bridge process, account or media.

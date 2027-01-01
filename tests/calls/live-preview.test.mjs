@@ -18,7 +18,7 @@ function fixture(surface,marked=true){
   still.getContext=()=>({drawImage(source){assert.equal(source,video);drawn++;}});
   const track=Object.assign(node(),{muted:false,readyState:'live',
     getSettings:()=>({displaySurface:surface}),getCaptureHandle:()=>handle});
-  const script=readFileSync(new URL('../../web/call/live-preview.js',import.meta.url),'utf8');
+  const script=readFileSync(new URL('../../apps/call/client/live-preview.js',import.meta.url),'utf8');
   assert.doesNotMatch(script,/getDisplayMedia|getUserMedia|sendBeacon|localStorage|indexedDB|\.srcObject\s*=|\.pause\(|\.stop\(|fetch\(|toDataURL/);
   runInNewContext(script,{window,location,navigator,document});
   const preview=window.AstraSharePreview();
@@ -68,7 +68,7 @@ test('a separate tab can play live, switching to the call collapses it and switc
   f.self();assert(f.button.hidden);
 });
 
-const client=readFileSync(new URL('../../web/call/live-client.js',import.meta.url),'utf8');
+const client=readFileSync(new URL('../../apps/call/client/live-client.js',import.meta.url),'utf8');
 const camera=client.slice(client.indexOf('async function cameraStream('),client.indexOf('async function openVideo('));
 const picture=client.slice(client.indexOf('async function pictureBlob('),client.indexOf('async function sendFrame('));
 

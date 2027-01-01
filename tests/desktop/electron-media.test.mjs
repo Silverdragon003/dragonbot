@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { secureMedia } from '../../desktop/electron/media.mjs';
-import { createCaptions } from '../../desktop/electron/captions.mjs';
+import { secureMedia } from '../../apps/desktop/media.mjs';
+import { createCaptions } from '../../apps/desktop/captions.mjs';
 
 const origin = 'http://127.0.0.1:54681';
 const flush = () => new Promise(resolve => setImmediate(resolve));

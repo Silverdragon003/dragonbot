@@ -1,14 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
-import {parseCompanion,profileDir,contextPolicy,defaultModel,officialEndpoint,endpointOf,installCompanion} from '../../src/companion.mjs';
-import {configureProvider,createProvider,listModels,modelListFailure,forCall} from '../../src/chat/provider.mjs';
-import {limits,threshold} from '../../src/memory/context.mjs';
-import {answer,liveCaption,composeInvite} from '../../src/chat/model.mjs';
-import {introduction,persona} from '../../src/chat/persona.mjs';
-import {liveSession} from '../../src/calls/live-model.mjs';
-import {voiceCommand} from '../../src/calls/call-skill.mjs';
-import {engineName,engineCommand} from '../../src/search/web.mjs';
+import {parseCompanion,profileDir,contextPolicy,defaultModel,officialEndpoint,endpointOf,installCompanion} from '../../providers/profile.mjs';
+import {configureProvider,createProvider,listModels,modelListFailure,forCall} from '../../providers/llm/provider.mjs';
+import {limits,threshold} from '../../core/memory/context.mjs';
+import {answer,liveCaption,composeInvite} from '../../providers/llm/model.mjs';
+import {introduction,persona} from '../../providers/llm/persona.mjs';
+import {liveSession} from '../../providers/realtime/live-model.mjs';
+import {voiceCommand} from '../../providers/llm/call-skill.mjs';
+import {engineName,engineCommand} from '../../plugins/search/web.mjs';
 
 const second={id:'7'.repeat(32),name:'小满',personality:'住在小岛上的猫',voiceStyle:'轻快一点',
   protocol:'chat',endpoint:'http://127.0.0.1:11434/v1/',model:'test/model:latest'};

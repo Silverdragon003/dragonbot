@@ -2,7 +2,7 @@
 import {createHash} from 'node:crypto';
 import {createReadStream,lstatSync,readFileSync,realpathSync} from 'node:fs';
 import {resolve,sep} from 'node:path';
-import {portableRoot} from '../../src/paths.mjs';
+import {portableRoot} from '../../platform/paths.mjs';
 
 export function shippedFile(root, name){
   if(!/^(?:app\/|工具\/|启动 DragonBot\.cmd$|先读我\.txt$)/u.test(name)||

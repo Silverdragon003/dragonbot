@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import {strict as assert} from 'node:assert';
-import {createDialogue} from '../../src/chat/dialogue.mjs';
+import {createDialogue} from '../../apps/server/dialogue.mjs';
 import {QQBot} from '@tencent-connect/qqbot-nodejs';
 import {dispatchEvent} from '@tencent-connect/qqbot-nodejs/protocol';
 test('Real Tencent SDK routes a simulated inbound message and preserves passive reply anchor',async()=>{

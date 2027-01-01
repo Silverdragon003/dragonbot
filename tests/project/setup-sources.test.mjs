@@ -10,7 +10,7 @@ import {download, sha256} from '../../scripts/setup/files.mjs';
 import {localLock} from '../../scripts/setup/npm.mjs';
 import {bgeOrigin, bundleType, candidates, downloadOrder, registries, sourceMode} from '../../scripts/setup/sources.mjs';
 import {modelFiles,pythonRequirements} from '../../scripts/setup/tts.mjs';
-import {asrFiles,qwenAsrFiles} from '../../src/calls/local-asr.mjs';
+import {asrFiles,qwenAsrFiles} from '../../providers/asr/local-asr.mjs';
 
 function temp(t){
   const dir=mkdtempSync(join(tmpdir(),'离线 安装-'));

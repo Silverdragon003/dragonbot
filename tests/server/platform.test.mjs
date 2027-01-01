@@ -1,8 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {platformReport,componentReport} from '../../src/server/platform.mjs';
-import {createManagement} from '../../src/server/management.mjs';
-import {createSettings} from '../../src/server/settings.mjs';
+import {platformReport,componentReport} from '../../platform/runtime/report.mjs';
+import {createManagement} from '../../apps/server/management.mjs';
+import {createSettings} from '../../apps/server/settings.mjs';
 
 const mockEnv={HOME:'private-folder',DRAGONBOT_MASTER_KEY_FILE:'private-file',OPENAI_API_KEY:'private-value',
   DISPLAY:'private-display',CUDA_VISIBLE_DEVICES:'0',DRAGONBOT_CONTAINER:'0'};

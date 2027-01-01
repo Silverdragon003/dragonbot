@@ -8,10 +8,10 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {PassThrough} from 'node:stream';
 import {setImmediate as flush} from 'node:timers/promises';
-import {createCalls,hasCallLink,desktopCallPort} from '../../src/calls/live.mjs';
-import {openPhoneSettings,phoneControl,phoneOrigin,phonePort,validTunnelToken} from '../../src/calls/phone-tunnel.mjs';
-import {connectorOptions,tunnel,probeFixed} from '../../src/calls/live-tunnel.mjs';
-import {looksSecret} from '../../src/memory/guards.mjs';
+import {createCalls,hasCallLink,desktopCallPort} from '../../apps/call/live.mjs';
+import {openPhoneSettings,phoneControl,phoneOrigin,phonePort,validTunnelToken} from '../../apps/call/phone-tunnel.mjs';
+import {connectorOptions,tunnel,probeFixed} from '../../apps/call/live-tunnel.mjs';
+import {looksSecret} from '../../core/memory/guards.mjs';
 
 const origin='https://call.example.com',hostname='call.example.com';
 const token=Buffer.from(JSON.stringify({a:'test-account',s:randomBytes(32).toString('base64'),

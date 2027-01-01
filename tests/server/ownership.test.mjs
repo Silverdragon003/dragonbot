@@ -8,7 +8,7 @@ import {syncBuiltinESMExports} from 'node:module';
 import {tmpdir} from 'node:os';
 import {basename,dirname,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {acquireOwnership,discoverRoots} from '../../src/platform/ownership.mjs';
+import {acquireOwnership,discoverRoots} from '../../platform/runtime/ownership.mjs';
 
 const unsafe={code:'unsafe'},busy={code:'busy'};
 const windows=process.platform==='win32';
@@ -92,7 +92,7 @@ test('one writable owner per directory, independent roots, idempotent release an
 
 test('a second process cannot acquire the same root and process exit releases it without stale PID cleanup',async t=>{
   const base=fixture(t),root=join(base,'owner');
-  const url=new URL('../../src/platform/ownership.mjs',import.meta.url).href;
+  const url=new URL('../../platform/runtime/ownership.mjs',import.meta.url).href;
   const code="const {acquireOwnership}=await import(process.argv[1]);const lease=await acquireOwnership({root:process.argv[2]});"+
     "console.log('owned');process.stdin.once('data',()=>process.exit(17));";
   const {child,output,done}=spawnFixture(t,process.execPath,['--input-type=module','-e',code,url,root],base);
@@ -155,7 +155,7 @@ Enter-DragonLegacyRoot $env:TEST_ROOT $env:TEST_KIND
 `;
     const guard=kind=>spawnFixture(t,join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe'),
       ['-NoLogo','-NoProfile','-NonInteractive','-Command',code],base,{TEST_MUTEX:name,TEST_DIGEST:digest,
-        TEST_ROOT:root,TEST_KIND:kind,TEST_HELPER:fileURLToPath(new URL('../../src/platform/ownership.ps1',import.meta.url))});
+        TEST_ROOT:root,TEST_KIND:kind,TEST_HELPER:fileURLToPath(new URL('../../platform/windows/ownership.ps1',import.meta.url))});
     const owner=guard('portable');
     assert.equal(await owner.output,'startup');
     assert.equal(await guard('portable').output,'busy');
@@ -171,7 +171,7 @@ test('Windows bridge refuses other sessions and orphan writers, retaining the ol
     const base=fixture(t),root=portable(base),helper=join(base,'mock.ps1');
     mkdirSync(root);
     const mutex='Local\\DragonBotFixture_'+randomUUID();
-    const body=readFileSync(new URL('../../src/platform/ownership.ps1',import.meta.url),'utf8')
+    const body=readFileSync(new URL('../../platform/windows/ownership.ps1',import.meta.url),'utf8')
       .replaceAll('Local\\AstraQQ_Private_v1',mutex);
     const start=body.lastIndexOf('Enter-DragonLegacyRoot $env:');
     assert.ok(start>0&&body.includes(mutex)&&!body.includes('AstraQQ_Private'));

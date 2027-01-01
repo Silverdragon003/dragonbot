@@ -6,9 +6,9 @@ import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setImmediate as tick,setTimeout as delay} from 'node:timers/promises';
-import {createManagement} from '../../src/server/management.mjs';
-import {createOperations} from '../../src/server/operations.mjs';
-import {createPortal} from '../../src/server/portal.mjs';
+import {createManagement} from '../../apps/server/management.mjs';
+import {createOperations} from '../../apps/server/operations.mjs';
+import {createPortal} from '../../apps/server/portal.mjs';
 
 const main='astra',peer='2'.repeat(32),third='3'.repeat(32);
 const desktop={id:'local-session',remote:false};

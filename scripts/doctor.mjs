@@ -2,12 +2,12 @@ import {createHash} from 'node:crypto';
 import {createReadStream, existsSync} from 'node:fs';
 import {delimiter,join} from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {blueWhale, ffmpegSha256, modelRoot, localRoot, projectRoot, portableRoot, tunnelExe, tunnelSha256} from '../src/paths.mjs';
-import {voicePaths, referenceCatalog} from '../src/calls/voice-paths.mjs';
-import {canSpeak,hasModel,hasEngine} from '../src/calls/live-speech.mjs';
-import {asrAvailable,qwenAsr} from '../src/calls/local-asr.mjs';
-import {canConvert} from '../src/calls/live-vc-worker.mjs';
-import {loadAvatar,avatarRuntimes} from '../src/calls/avatar.mjs';
+import {blueWhale, ffmpegSha256, modelRoot, localRoot, projectRoot, portableRoot, tunnelExe, tunnelSha256} from '../platform/paths.mjs';
+import {voicePaths, referenceCatalog} from '../providers/tts/voice-paths.mjs';
+import {canSpeak,hasModel,hasEngine} from '../providers/tts/live-speech.mjs';
+import {asrAvailable,qwenAsr} from '../providers/asr/local-asr.mjs';
+import {canConvert} from '../providers/conversion/live-vc-worker.mjs';
+import {loadAvatar,avatarRuntimes} from '../apps/call/avatar.mjs';
 
 const compact=process.argv.includes('--compact');
 function report(label, ok, help, required = false) {
@@ -41,15 +41,15 @@ for (const [name, agent] of [['undici', 'ProxyAgent'], ['https-proxy-agent', 'Ht
   report(name, ok, '请重新运行安装环境.cmd，选 0 补齐基础依赖', true);
 }
 for (const name of ['desktop/shortcuts.ps1', 'desktop/panel.ps1', 'desktop/panel.xaml', 'desktop/memory-editor.ps1',
-                    'desktop/subscription-proxy.ps1', 'src/subscription/proxy.mjs', 'src/subscription/proxy-settings.mjs', 'src/subscription/proxy-check.mjs', 'src/subscription/network.mjs',
-                    'desktop/companions.ps1', 'desktop/companion-editor.ps1', 'desktop/imports.ps1', 'desktop/call-center.ps1', 'src/companion-tools.mjs', 'src/companion.mjs', 'src/chat/provider.mjs',
-                    'desktop/native-voice.ps1', 'src/calls/native-preview.mjs', 'src/calls/native-studio.mjs', 'src/calls/native-voice.mjs',
+                    'desktop/subscription-proxy.ps1', 'providers/subscription/proxy.mjs', 'providers/subscription/proxy-settings.mjs', 'providers/subscription/proxy-check.mjs', 'providers/subscription/network.mjs',
+                    'desktop/companions.ps1', 'desktop/companion-editor.ps1', 'desktop/imports.ps1', 'desktop/call-center.ps1', 'apps/server/companion-tools.mjs', 'providers/profile.mjs', 'providers/llm/provider.mjs',
+                    'desktop/native-voice.ps1', 'providers/realtime/native-preview.mjs', 'providers/realtime/native-studio.mjs', 'providers/realtime/native-voice.mjs',
                     'scripts/update.ps1', 'scripts/update.mjs', 'scripts/update/archive.mjs', 'scripts/update/git.mjs', 'scripts/update/github.mjs',
-                    'src/bridge.mjs', 'src/desktop-import.mjs', 'src/memory/import.mjs', 'src/calls/voice-import.mjs',
-                    'src/speech-host.mjs', 'src/calls/speech-ipc.mjs', 'src/calls/speech-pool.mjs',
-                    'src/calls/voice-styles.mjs', 'voice/style-presets.json',
-                    'src/memory/editor.mjs', 'src/memory/export.mjs', 'web/call/live.html',
-                    'web/studio/preview.html', 'web/studio/preview.css', 'web/studio/preview.js',
+                    'apps/server/bridge.mjs', 'platform/imports.mjs', 'platform/storage/import.mjs', 'providers/tts/voice-import.mjs',
+                    'apps/server/speech-host.mjs', 'providers/tts/speech-ipc.mjs', 'providers/tts/speech-pool.mjs',
+                    'providers/tts/voice-styles.mjs', 'voice/style-presets.json',
+                    'platform/storage/editor.mjs', 'core/memory/export.mjs', 'apps/call/client/live.html',
+                    'apps/call/studio/preview.html', 'apps/call/studio/preview.css', 'apps/call/studio/preview.js',
                     'prompts/人格设定.md', 'prompts/语音人格.md', 'prompts/大肥鱼.md', 'prompts/大肥鱼语音.md',
                     'skills/astra-call/SKILL.md', 'assets/astra.ico']) {
   report(name, existsSync(join(projectRoot, name)), '请检查源码是否完整', true);

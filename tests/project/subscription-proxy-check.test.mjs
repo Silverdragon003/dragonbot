@@ -4,12 +4,12 @@ import {spawn,spawnSync} from 'node:child_process';
 import {mkdtempSync,readdirSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {projectRoot} from '../../src/paths.mjs';
-import {CodexSession,classify} from '../../src/subscription/codex.mjs';
-import {subscriptionText} from '../../src/subscription/text.mjs';
-import {proxyAction} from '../../src/subscription/proxy-check.mjs';
-import {readProxy,saveProxy} from '../../src/subscription/proxy-settings.mjs';
-import {defaultServices} from '../../src/subscription/proxy.mjs';
+import {projectRoot} from '../../platform/paths.mjs';
+import {CodexSession,classify} from '../../providers/subscription/codex.mjs';
+import {subscriptionText} from '../../providers/subscription/text.mjs';
+import {proxyAction} from '../../providers/subscription/proxy-check.mjs';
+import {readProxy,saveProxy} from '../../providers/subscription/proxy-settings.mjs';
+import {defaultServices} from '../../providers/subscription/proxy.mjs';
 
 const address='http://127.0.0.1:7890';
 const manual={mode:'manual',address},auto={mode:'auto',address:''},off={mode:'off',address:''};

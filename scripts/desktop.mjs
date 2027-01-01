@@ -5,19 +5,19 @@ import {createRequire} from 'node:module';
 import {existsSync,readFileSync} from 'node:fs';
 import {join,resolve,isAbsolute} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {projectRoot} from '../src/paths.mjs';
-import {desktopArgs} from '../desktop/electron/launcher.mjs';
+import {projectRoot} from '../platform/paths.mjs';
+import {desktopArgs} from '../apps/desktop/launcher.mjs';
 
-const dir=join(projectRoot,'desktop','electron');
+const dir=join(projectRoot,'apps','desktop');
 export function launchDesktop(args){
   const options=desktopArgs(args);
   if(options.help)return console.log('node scripts/desktop.mjs [--root 绝对路径] [--app 原版目录] [--online] [--attach] [--background]');
-  if(!existsSync(join(projectRoot,'web/manage/dist/index.html')))throw Error('请先构建 Web 管理页。');
+  if(!existsSync(join(projectRoot,'apps/web/dist/index.html')))throw Error('请先构建 Web 管理页。');
   const metadata=join(dir,'node_modules/electron/package.json');
   if(!existsSync(metadata)||!existsSync(join(dir,'node_modules/electron/path.txt')))
-    throw Error('请先在 desktop/electron 安装依赖并运行 npm run runtime。');
+    throw Error('请先在 apps/desktop 安装依赖并运行 npm run runtime。');
   if(JSON.parse(readFileSync(metadata)).version!==JSON.parse(readFileSync(join(dir,'package.json'))).devDependencies.electron)
-    throw Error('Electron 版本不符，请在 desktop/electron 重新安装。');
+    throw Error('Electron 版本不符，请在 apps/desktop 重新安装。');
   const exe=createRequire(join(dir,'package.json'))('electron');
   if(!isAbsolute(exe)||!existsSync(exe))throw Error('没有找到 Electron 运行库。');
   const env={...process.env};

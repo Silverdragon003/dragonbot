@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {publicURL} from '../../src/search/web.mjs';
+import {publicURL} from '../search/web.mjs';
 
 // Private planning can point at one entry, never write the query. Even the
 // recent-interest matches below only choose public, prewritten topics.
@@ -47,3 +47,5 @@ export function shareKey(result,data,turns){
   const key=createHash('sha256').update(page).digest('hex');
   return data.sharedPages?.includes(key)?'':key;
 }
+
+export {reserveLookup} from '../../core/companions/outreach.mjs';

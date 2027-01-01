@@ -1,4 +1,4 @@
-// Optional offline smoke test. Run with Node after installing desktop/electron.
+// Optional offline smoke test. Run with Node after installing apps/desktop.
 // No call service, user directory, real devices, screen list or shell windows.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -11,10 +11,10 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { createCaptions } from '../desktop/electron/captions.mjs';
-import { secureMedia } from '../desktop/electron/media.mjs';
+import { createCaptions } from '../apps/desktop/captions.mjs';
+import { secureMedia } from '../apps/desktop/media.mjs';
 
-const requireDesktop = createRequire(new URL('../desktop/electron/package.json', import.meta.url));
+const requireDesktop = createRequire(new URL('../apps/desktop/package.json', import.meta.url));
 const prefix = 'dragonbot-fake-media-';
 const deviceSwitch = 'use-fake-device-for-media-stream';
 
@@ -85,7 +85,7 @@ async function run({ app, BrowserWindow, session }) {
     webPreferences: {
       session: partition, sandbox: true, nodeIntegration: false, contextIsolation: true, devTools: false,
       backgroundThrottling: false, additionalArguments: ['--db-role=call'],
-      preload: fileURLToPath(new URL('../desktop/electron/stage.js', import.meta.url))
+      preload: fileURLToPath(new URL('../apps/desktop/stage.js', import.meta.url))
     }
   });
   const wc = window.webContents, execute = code => wc.executeJavaScript(code, true);

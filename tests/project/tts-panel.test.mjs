@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {projectRoot} from '../../src/paths.mjs';
+import {projectRoot} from '../../platform/paths.mjs';
 
 // Only the explicit command may move a real pointer. The default suite
 // still asks the operating system to hit-test an off-screen WPF window.

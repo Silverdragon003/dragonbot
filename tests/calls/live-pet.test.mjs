@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 
-const script=name=>readFileSync(new URL('../../web/call/'+name,import.meta.url),'utf8');
+const script=name=>readFileSync(new URL('../../apps/call/client/'+name,import.meta.url),'utf8');
 const bridge=script('live-pet.js');
 const origin='http://127.0.0.1:5200';
 

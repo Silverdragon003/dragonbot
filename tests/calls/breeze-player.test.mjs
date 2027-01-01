@@ -2,12 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
-import {liveConversation} from '../../src/calls/live-japanese.mjs';
-import {bindVoice,usePcm,voiceCaps} from '../../src/calls/voice-contract.mjs';
-import {createDialogue} from '../../src/chat/dialogue.mjs';
-import {initial} from '../../src/memory/memory.mjs';
+import {liveConversation} from '../../apps/call/live-japanese.mjs';
+import {bindVoice,usePcm,voiceCaps} from '../../providers/tts/voice-contract.mjs';
+import {createDialogue} from '../../apps/server/dialogue.mjs';
+import {initial} from '../../core/memory/memory.mjs';
 
-const file=name=>readFileSync(new URL('../../web/call/'+name,import.meta.url),'utf8');
+const file=name=>readFileSync(new URL('../../apps/call/client/'+name,import.meta.url),'utf8');
 const client=file('live-client.js');
 test('the answer page reports PCM capability without exposing companion streaming preferences',()=>{
   const page=file('live.html');

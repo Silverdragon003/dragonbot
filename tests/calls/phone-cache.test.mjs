@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {installCompanion,parseCompanion} from '../../src/companion.mjs';
-import {configureProvider,explicitPhoneCache,forCall} from '../../src/chat/provider.mjs';
-import {phoneAnswer} from '../../src/chat/model.mjs';
+import {installCompanion,parseCompanion} from '../../providers/profile.mjs';
+import {configureProvider,explicitPhoneCache,forCall} from '../../providers/llm/provider.mjs';
+import {phoneAnswer} from '../../providers/llm/model.mjs';
 
 const profile={chatSource:'api',callSource:'api',localAsr:true,voiceModel:'gpt-6-luna',voiceEffort:'none'};
 installCompanion({...profile,id:'a'.repeat(32),name:'小满',personality:'虚构的旅行伙伴'});

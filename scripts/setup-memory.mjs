@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import {copyFile, mkdir, mkdtemp, readFile, rename, rmdir, stat, unlink, writeFile} from 'node:fs/promises';
 import {dirname, join, resolve} from 'node:path';
-import {localRoot, modelRoot, projectRoot} from '../src/paths.mjs';
+import {localRoot, modelRoot, projectRoot} from '../platform/paths.mjs';
 import {download, ensureDir} from './setup/files.mjs';
 import {installDeps, npmRunner} from './setup/npm.mjs';
 import {bgeOrigin,sourceMode} from './setup/sources.mjs';
@@ -88,7 +88,7 @@ async function main(args) {
   }
   if (!check) console.log('  3/3  CPU 推理自检 …');
   try {
-    const {encode} = await import('../src/memory/engine/encoder.mjs');
+    const {encode} = await import('../providers/embedding/encoder.mjs');
     const [row] = await encode(['星星']);
     if (row.length !== 512 || !row.every(Number.isFinite)) throw Error('向量输出异常');
   } catch (error) { throw Error('CPU 推理自检 · ' + error.message); }

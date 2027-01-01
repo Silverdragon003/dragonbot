@@ -7,7 +7,7 @@ import {syncBuiltinESMExports} from 'node:module';
 import {tmpdir} from 'node:os';
 import {basename,dirname,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {createLegacyStartup} from '../../src/platform/legacy-startup.mjs';
+import {createLegacyStartup} from '../../platform/windows/legacy-startup.mjs';
 
 const windows={skip:process.platform!=='win32'};
 const conflict={code:'startup-conflict'};

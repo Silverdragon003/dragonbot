@@ -63,7 +63,8 @@ registerHooks({resolve(specifier,context,next){
         return {models:[{id:'fixture-chat',window:ssh?128000:272000,maxWindow:872000},
           {id:ssh?'ssh-only':'fixture-vision'}]};
       }
-      export function closeSubscriptions(){}`)};
+      export function closeSubscriptions(){}
+      export const subscriptionFailure=code=>Object.assign(Error(code),{code});`)};
   if(specifier.endsWith('subscription/text.mjs'))return {
     shortCircuit:true,url:'data:text/javascript,export const subscriptionText=globalThis.testSubscription;export function createPhoneSession(){throw Error("unexpected phone")}export function frameReader(){return ()=>{throw Error("unexpected frame")}}export function createVisionSession(){throw Error("unexpected vision")}'};
   if(specifier.startsWith('@tencent-connect/'))writeFileSync(join(root,process.pid+'.sdk'),'loaded');
@@ -73,4 +74,4 @@ registerHooks({resolve(specifier,context,next){
     shortCircuit:true,url:'data:text/javascript,export const startQrConnect=globalThis.testScan'};
   return next(specifier,context);
 }});
-await import('../../src/bridge.mjs');
+await import('../../apps/server/bridge.mjs');

@@ -2,11 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {setTimeout as wait,setImmediate as tick} from 'node:timers/promises';
 import {EventEmitter} from 'node:events';
-import {liveJapanese} from '../../src/calls/live-japanese.mjs';
-import {connectLive,liveSession} from '../../src/calls/live-model.mjs';
-import {createDialogue} from '../../src/chat/dialogue.mjs';
-import {initial} from '../../src/memory/memory.mjs';
-import {answer} from '../../src/chat/model.mjs';
+import {liveJapanese} from '../../apps/call/live-japanese.mjs';
+import {connectLive,liveSession} from '../../providers/realtime/live-model.mjs';
+import {createDialogue} from '../../apps/server/dialogue.mjs';
+import {initial} from '../../core/memory/memory.mjs';
+import {answer} from '../../providers/llm/model.mjs';
 
 const fragment=(i,delta)=>({event_id:'e'+i,start_ms:i*200,end_ms:i*200+200,delta});
 const clip={sound:'eHl6',fmt:'mp3',duration:2300};

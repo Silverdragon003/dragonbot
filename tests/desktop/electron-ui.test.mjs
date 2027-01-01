@@ -2,11 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
 import {join,resolve} from 'node:path';
-import {projectRoot} from '../../src/paths.mjs';
-import {attention,layout,movement,ratio,resetStage,resized,workArea} from '../../desktop/electron/geometry.mjs';
-import {cliArgs,connectDesktop,desktopArgs,loginControl} from '../../desktop/electron/launcher.mjs';
-import {callState} from '../../desktop/electron/surface.mjs';
-import {fromWindow,isolatedWindow,windowUrl} from '../../desktop/electron/windows.mjs';
+import {projectRoot} from '../../platform/paths.mjs';
+import {attention,layout,movement,ratio,resetStage,resized,workArea} from '../../apps/desktop/geometry.mjs';
+import {cliArgs,connectDesktop,desktopArgs,loginControl} from '../../apps/desktop/launcher.mjs';
+import {callState} from '../../apps/desktop/surface.mjs';
+import {fromWindow,isolatedWindow,windowUrl} from '../../apps/desktop/windows.mjs';
 
 // Pure geometry and in-memory substitutes for the host, Electron and child
 // process. No profile, desktop UI, login item, device or network is accessed.
@@ -214,7 +214,7 @@ test('login registration is explicit, separate from old entries and always verif
   assert.match(entry.name,/^DragonBot Preview\b/);
   assert.ok(!entry.name.includes(root));
   assert.equal(entry.path,config.exe);
-  assert.deepEqual(entry.args,[join(projectRoot,'desktop','electron'),'--dragon-node='+node,...cliArgs(options),'--background']);
+  assert.deepEqual(entry.args,[join(projectRoot,'apps','desktop'),'--dragon-node='+node,...cliArgs(options),'--background']);
   assert.deepEqual(entry,{...reads.at(-1),openAtLogin:true});
   login.write(false);
   assert.equal(login.read().enabled,false);
@@ -233,7 +233,7 @@ test('each window accepts only its own loopback ticket format and call origin',(
   const other=media.replace(':5200/',':48400/');
   assert.equal(windowUrl('studio',other),other);
   assert.equal(windowUrl('idle',other),other);
-  assert.match(windowUrl('idle'),/^file:.*\/desktop\/electron\/placeholder\.html$/);
+  assert.match(windowUrl('idle'),/^file:.*\/apps\/desktop\/placeholder\.html$/);
   for(const role of ['call','pet'])assert.throws(()=>windowUrl(role,other));
   assert.throws(()=>windowUrl('studio',panel));
   assert.throws(()=>windowUrl('panel',media));

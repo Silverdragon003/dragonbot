@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {setImmediate as tick} from 'node:timers/promises';
-import {bindVoice,parseVoiceCaps,renderSpeech,usePcm,voiceCapabilities,voiceCaps} from '../../src/calls/voice-contract.mjs';
+import {bindVoice,parseVoiceCaps,renderSpeech,usePcm,voiceCapabilities,voiceCaps} from '../../providers/tts/voice-contract.mjs';
 
 const caps=voiceCaps({streaming:true,tones:['soft']});
 const clip={kind:'clip',bytes:Buffer.from('mock audio'),mime:'audio/wav',durationMs:1250};

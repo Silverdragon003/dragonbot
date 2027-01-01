@@ -4,7 +4,7 @@ import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {projectRoot} from '../../src/paths.mjs';
+import {projectRoot} from '../../platform/paths.mjs';
 
 
 // No GUI process, QQ connection, native build, or real startup folder.

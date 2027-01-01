@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,writeFileSync,rmdirSync,unlinkSync,existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {voicePersona,readSilver,readFrost,readSugar,effectiveVoice,canUseVoice} from '../../src/calls/voice-settings.mjs';
-import {liveSession} from '../../src/calls/live-model.mjs';
-import {persona} from '../../src/chat/persona.mjs';
-import {createDialogue} from '../../src/chat/dialogue.mjs';
-import {answer} from '../../src/chat/model.mjs';
-import {initial} from '../../src/memory/memory.mjs';
+import {voicePersona,readSilver,readFrost,readSugar,effectiveVoice,canUseVoice} from '../../providers/realtime/voice-settings.mjs';
+import {liveSession} from '../../providers/realtime/live-model.mjs';
+import {persona} from '../../providers/llm/persona.mjs';
+import {createDialogue} from '../../apps/server/dialogue.mjs';
+import {answer} from '../../providers/llm/model.mjs';
+import {initial} from '../../core/memory/memory.mjs';
 
 const silver={id:'voice_synthetic_test_1234',prompt:'Test voice only, do not copy into preferences.'};
 const profile={type:'prompt',...silver};

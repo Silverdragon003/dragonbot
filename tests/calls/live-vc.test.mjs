@@ -6,11 +6,11 @@ import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import {setImmediate as tick,setTimeout as wait} from 'node:timers/promises';
 import WebSocket from 'ws';
-import {reflectedAudio,liveSubtitles} from '../../src/calls/live-vc.mjs';
-import {connectLive,liveSession} from '../../src/calls/live-model.mjs';
-import {callVoice} from '../../src/calls/voice-settings.mjs';
-import {createCalls} from '../../src/calls/live.mjs';
-import {createVoiceReplies} from '../../src/chat/voice-reply.mjs';
+import {reflectedAudio,liveSubtitles} from '../../providers/conversion/live-vc.mjs';
+import {connectLive,liveSession} from '../../providers/realtime/live-model.mjs';
+import {callVoice} from '../../providers/realtime/voice-settings.mjs';
+import {createCalls} from '../../apps/call/live.mjs';
+import {createVoiceReplies} from '../../plugins/qq/voice-reply.mjs';
 
 const output=(start_ms,end_ms,value=11)=>({type:'session.output_audio.delta',start_ms,end_ms,
   delta:Buffer.alloc(Math.round((end_ms-start_ms)*48),value).toString('base64')});
@@ -480,7 +480,7 @@ test('web player switches sample rates on one recording bus and a continuous clo
     createBuffer(channels,n,hz){return {hz,duration:n/hz,getChannelData:()=>new Float32Array(n)}},
     createBufferSource(){return {connect(dest){this.dest=dest},disconnect(){},stop(){},
       start(at){frames.push([this.dest,this.buffer.hz,at]);events.emit('frame')}}}};
-  runInNewContext(readFileSync(new URL('../../web/call/live-vc-client.js',import.meta.url),'utf8'),{
+  runInNewContext(readFileSync(new URL('../../apps/call/client/live-vc-client.js',import.meta.url),'utf8'),{
     window,location:new URL(origin),URL,crypto:webcrypto,WebSocket:BrowserSocket,
     setTimeout,clearTimeout,atob,TextEncoder,TextDecoder});
   const stream=window.AstraVoiceStream({ctx,key,control:ctrl,desktop:true,activity(){},

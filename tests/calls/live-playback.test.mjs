@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {setImmediate as tick} from 'node:timers/promises';
-import {conversation} from '../../src/calls/live-hybrid.mjs';
-import {liveConversation} from '../../src/calls/live-japanese.mjs';
-import {bindVoice,voiceCaps} from '../../src/calls/voice-contract.mjs';
+import {conversation} from '../../apps/call/live-hybrid.mjs';
+import {liveConversation} from '../../apps/call/live-japanese.mjs';
+import {bindVoice,voiceCaps} from '../../providers/tts/voice-contract.mjs';
 
 const event=(n,delta)=>({event_id:'e'+n,start_ms:n*250,end_ms:n*250+200,delta});
 const whole={fmt:'wav',sound:'ZmFrZQ==',duration:1000};

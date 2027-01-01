@@ -6,8 +6,8 @@ import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setImmediate as tick} from 'node:timers/promises';
-import {openProfiles} from '../../src/server/profiles.mjs';
-import {createConnections} from '../../src/server/connections.mjs';
+import {openProfiles} from '../../apps/server/profiles.mjs';
+import {createConnections} from '../../apps/server/connections.mjs';
 
 const credentials={appId:'301',appSecret:'test-private-secret',userOpenid:'synthetic-owner'};
 const old={...credentials,appId:'777',userOpenid:'other-owner'};

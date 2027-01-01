@@ -85,7 +85,7 @@ voice/         现有 Python 推理进程
 
 ## 03　从第二个流式 TTS 开始
 
-[现有通话服务](../src/calls/live.mjs)已经检查伙伴开关、播放器的 PCM 能力和合成器的 `stream` 方法。[现有测试](../tests/calls/live-hybrid.test.mjs)也模拟过另一个引擎。剩余问题在整段播放的打断处理、情绪选择和模型启动参数，部分逻辑仍然按 Breeze 或 Irodori 的名字分支。
+[现有通话服务](../apps/call/live.mjs)已经检查伙伴开关、播放器的 PCM 能力和合成器的 `stream` 方法。[现有测试](../tests/calls/live-hybrid.test.mjs)也模拟过另一个引擎。剩余问题在整段播放的打断处理、情绪选择和模型启动参数，部分逻辑仍然按 Breeze 或 Irodori 的名字分支。
 
 **第一项验收**是让一位贡献者只改自己的适配器和注册信息，就能接入一个新引擎。先用可控的模拟引擎跑完整播放链路，再接真实模型。
 
@@ -190,11 +190,11 @@ interface ReadyVoice {
 
 跨进程重试沿用原任务 ID。用同一份加密记录保存提交标识和变更，重复执行只产生一次效果。恢复时核对账号、记忆开关、来源范围和任务期限，检查失败就停止。**兼容期禁止给 2.x 添加它不能读取的字段**，需要跨文件写入的操作先记加密恢复记录，重启核对提交前后的版本再决定是否补完。
 
-已有[通话整理逻辑](../src/memory/call-review.mjs)和[并发测试](../tests/memory/call-review.test.mjs)作为回归基线。这里提出的通用任务接口和删除保护仍需验证。
+已有[通话整理逻辑](../core/memory/call-review.mjs)和[并发测试](../tests/memory/call-review.test.mjs)作为回归基线。这里提出的通用任务接口和删除保护仍需验证。
 
 ## 05　用 B 站验证插件边界
 
-首个内置插件沿用[现有 B 站模块](../src/bilibili/bili.mjs)，先迁出选片、浏览、互动和平台限频。核心保留任务调度、取消、授权与消息交付。插件只能取得当前伙伴被授予的操作，不能取得整个后台对象。
+首个内置插件沿用[现有 B 站模块](../plugins/bilibili/bili.mjs)，先迁出选片、浏览、互动和平台限频。核心保留任务调度、取消、授权与消息交付。插件只能取得当前伙伴被授予的操作，不能取得整个后台对象。
 
 | 插件想做什么 | 可以得到什么 | 由谁决定能不能做 |
 | --- | --- | --- |
@@ -251,7 +251,7 @@ interface ReadyVoice {
 
 ### 先守住原有档案
 
-当前 [Windows 面板](../desktop/panel.ps1)和[伙伴管理](../desktop/companions.ps1)承担了名册、凭据、启动和进程管理。[原版后台](../src/chat/dialogue.mjs)在加载档案时就可能写回数据。预览不能为了列出伙伴而直接启动旧工作进程。
+当前 [Windows 面板](../desktop/panel.ps1)和[伙伴管理](../desktop/companions.ps1)承担了名册、凭据、启动和进程管理。[原版后台](../apps/server/dialogue.mjs)在加载档案时就可能写回数据。预览不能为了列出伙伴而直接启动旧工作进程。
 
 | 对象 | 3.0 兼容期的处理 |
 | --- | --- |
@@ -292,7 +292,7 @@ Windows 的 [CurrentUser 保护范围](https://learn.microsoft.com/en-us/dotnet/
 ### 首批可以独立评审的改动
 
 1. **播放链路**　沿用[播放器测试](../tests/calls/breeze-player.test.mjs)和[打断测试](../tests/calls/live-interruption.test.mjs)，给模拟后端注入首块延迟、乱序、重复块、中断和提前结束。验证旧版整段播放、QQ 语音和两种流式开关的组合。
-2. **任务与记忆**　从 [createDialogue 所在模块](../src/chat/dialogue.mjs)提取任务生命周期和提交校验。用可控时钟重放关记忆、挂断、改口、删除、换账号、重启和重复回执。与播放接口可以并行开发。
+2. **任务与记忆**　从 [createDialogue 所在模块](../apps/server/dialogue.mjs)提取任务生命周期和提交校验。用可控时钟重放关记忆、挂断、改口、删除、换账号、重启和重复回执。与播放接口可以并行开发。
 3. **B 站试点**　沿用[B 站测试](../tests/bilibili/bili.test.mjs)，把选片和外发拆开。验证停用与重启后没有重复定时器，普通伙伴不需要加载 B 站模块。
 
 ### 如何判断重构值得发布

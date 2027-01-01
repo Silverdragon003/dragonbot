@@ -2,9 +2,9 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {QQBot} from '@tencent-connect/qqbot-nodejs';
 import {dispatchEvent} from '@tencent-connect/qqbot-nodejs/protocol';
-import {createDialogue} from '../../src/chat/dialogue.mjs';
-import {answer} from '../../src/chat/model.mjs';
-import {uploadQQVoice,readVoiceAudio} from '../../src/chat/qq-voice.mjs';
+import {createDialogue} from '../../apps/server/dialogue.mjs';
+import {answer} from '../../providers/llm/model.mjs';
+import {uploadQQVoice,readVoiceAudio} from '../../plugins/qq/voice.mjs';
 
 const owner={scope:'c2c',targetId:'owner',msgId:'ROBOT1.0_reply=='};
 const clip={fmt:'wav',sound:Buffer.from('test bytes only '.repeat(10)).toString('base64'),duration:945};

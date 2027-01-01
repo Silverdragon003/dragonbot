@@ -5,8 +5,8 @@ import {EventEmitter} from 'node:events';
 import {PassThrough} from 'node:stream';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {codexHost,sshCodex,CodexSession,checkSubscription,subscriptionModels} from '../../src/subscription/codex.mjs';
-import {proxyAction} from '../../src/subscription/proxy-check.mjs';
+import {codexHost,sshCodex,CodexSession,checkSubscription,subscriptionModels} from '../../providers/subscription/codex.mjs';
+import {proxyAction} from '../../providers/subscription/proxy-check.mjs';
 
 function fixture(t){
   const root=mkdtempSync(join(tmpdir(),'dragonbot-route-'));

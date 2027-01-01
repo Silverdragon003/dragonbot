@@ -8,12 +8,12 @@ import {execFile,spawn} from 'node:child_process';
 import {promisify} from 'node:util';
 import {once} from 'node:events';
 import {setTimeout as delay} from 'node:timers/promises';
-import {projectRoot} from '../../src/paths.mjs';
-import {createProtection} from '../../src/platform/protection.mjs';
-import {startHost,preview,transition} from '../../src/server/host.mjs';
-import {identityFile,openProfiles} from '../../src/server/profiles.mjs';
-import {sendControl} from '../../src/server/control.mjs';
-import {createLegacyReader} from '../../src/server/legacy-reader.mjs';
+import {projectRoot} from '../../platform/paths.mjs';
+import {createProtection} from '../../platform/runtime/protection.mjs';
+import {startHost,preview,transition} from '../../apps/server/host.mjs';
+import {identityFile,openProfiles} from '../../apps/server/profiles.mjs';
+import {sendControl} from '../../apps/server/control.mjs';
+import {createLegacyReader} from '../../apps/server/legacy-reader.mjs';
 import {stage,exported} from './fixture-legacy.mjs';
 
 function fixture(t,kind='separate'){

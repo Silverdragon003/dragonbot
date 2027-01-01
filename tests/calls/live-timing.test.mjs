@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 
-const source=readFileSync(new URL('../../web/call/live-timing.js',import.meta.url),'utf8');
-const client=readFileSync(new URL('../../web/call/live-client.js',import.meta.url),'utf8');
+const source=readFileSync(new URL('../../apps/call/client/live-timing.js',import.meta.url),'utf8');
+const client=readFileSync(new URL('../../apps/call/client/live-client.js',import.meta.url),'utf8');
 const eventCode=client.slice(client.indexOf('function onEvent('),client.indexOf('async function ice('));
 function setup(local){
   let t=0,timer,tick,csv;

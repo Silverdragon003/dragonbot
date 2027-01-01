@@ -2,8 +2,8 @@ import {test} from 'node:test';
 import {strict as assert} from 'node:assert';
 import {QQBot} from '@tencent-connect/qqbot-nodejs';
 import {dispatchEvent} from '@tencent-connect/qqbot-nodejs/protocol';
-import {readPictures,pictures,PictureError} from '../../src/chat/vision.mjs';
-import {createDialogue} from '../../src/chat/dialogue.mjs';
+import {readPictures,pictures,PictureError} from '../../plugins/qq/vision.mjs';
+import {createDialogue} from '../../apps/server/dialogue.mjs';
 const example={content_type:'image/png',url:'https://multimedia.nt.qq.com.cn/download?fixture=true'};
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64');
 test('QQ image-only C2C message routes to vision. No model call or transfer for strangers. Only the caption and scene are available for encrypted chat resumption.',async()=>{

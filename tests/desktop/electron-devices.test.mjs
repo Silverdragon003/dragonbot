@@ -4,7 +4,7 @@ import {runInNewContext} from 'node:vm';
 import {readFileSync} from 'node:fs';
 import {setImmediate as settle} from 'node:timers/promises';
 
-const file=name=>readFileSync(new URL('../../web/call/'+name,import.meta.url),'utf8');
+const file=name=>readFileSync(new URL('../../apps/call/client/'+name,import.meta.url),'utf8');
 const devices=file('live-devices.js'),client=file('live-client.js');
 const camera=client.slice(client.indexOf('async function cameraStream('),client.indexOf('async function openVideo('));
 const dial=client.slice(client.indexOf('async function dial('),client.indexOf('function desktopError('));

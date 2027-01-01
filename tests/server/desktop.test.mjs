@@ -4,12 +4,12 @@ import {randomBytes,randomUUID} from 'node:crypto';
 import {existsSync,mkdtempSync,readFileSync,realpathSync,rmSync,unlinkSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {createDialogue} from '../../src/chat/dialogue.mjs';
-import {createControlClient,openControl} from '../../src/server/control.mjs';
-import {createDesktopControl} from '../../src/server/desktop.mjs';
-import {createSettings} from '../../src/server/settings.mjs';
-import {openProfiles} from '../../src/server/profiles.mjs';
-import {createSupervisor} from '../../src/server/supervisor.mjs';
+import {createDialogue} from '../../apps/server/dialogue.mjs';
+import {createControlClient,openControl} from '../../apps/server/control.mjs';
+import {createDesktopControl} from '../../apps/server/desktop.mjs';
+import {createSettings} from '../../apps/server/settings.mjs';
+import {openProfiles} from '../../apps/server/profiles.mjs';
+import {createSupervisor} from '../../apps/server/supervisor.mjs';
 
 const now=Date.now();
 const url='http://127.0.0.1:5200/#'+'a'.repeat(48);

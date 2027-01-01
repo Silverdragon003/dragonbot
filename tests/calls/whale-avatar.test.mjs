@@ -6,10 +6,10 @@ import {tmpdir} from 'node:os';
 import {installSilver,installWhale} from '../../scripts/install-avatar.mjs';
 import {silverSource,silverFiles} from '../../scripts/setup/silver-lock.mjs';
 import {whaleSource,whaleFiles,studioSource,studioFiles} from '../../scripts/setup/whale-lock.mjs';
-import {avatarDefaults,avatarLibrary,avatarRuntimes,loadAvatar,readCharacter,saveCharacter,localVersion,whaleVersion} from '../../src/calls/avatar.mjs';
-import {openAvatarStudio} from '../../src/calls/avatar-studio.mjs';
-import {createAuxReactions} from '../../src/calls/aux-reaction.mjs';
-import {enabledSpecials,overrides,profile,renderProfile} from '../../web/call/avatar-options.js';
+import {avatarDefaults,avatarLibrary,avatarRuntimes,loadAvatar,readCharacter,saveCharacter,localVersion,whaleVersion} from '../../apps/call/avatar.mjs';
+import {openAvatarStudio} from '../../apps/call/avatar-studio.mjs';
+import {createAuxReactions} from '../../providers/realtime/aux-reaction.mjs';
+import {enabledSpecials,overrides,profile,renderProfile} from '../../sdk/avatar-options.js';
 
 function sandbox(t){
   const local=mkdtempSync(join(tmpdir(),'astra-whale-'));

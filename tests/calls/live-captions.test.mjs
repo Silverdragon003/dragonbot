@@ -40,7 +40,7 @@ function page(){
     };
     return node;
   }};
-  runInNewContext(readFileSync(new URL('../../web/call/live-captions.js',import.meta.url),'utf8'),{window,document});
+  runInNewContext(readFileSync(new URL('../../apps/call/client/live-captions.js',import.meta.url),'utf8'),{window,document});
   const cc=window.AstraCaptions();
   const send=(input,text,n,id=String(n))=>cc.fragment({type:'session.'+(input?'input':'output')+'_transcript.delta',
     delta:text,event_id:id,start_ms:n,end_ms:n+100});

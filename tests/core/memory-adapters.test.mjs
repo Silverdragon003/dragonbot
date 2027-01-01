@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,writeFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {createMemoryEditor} from '../../src/memory/editor.mjs';
-import {createRecall} from '../../src/memory/recall.mjs';
-import {initial} from '../../src/memory/memory.mjs';
+import {createMemoryEditor} from '../../platform/storage/editor.mjs';
+import {createRecall} from '../../providers/embedding/recall.mjs';
+import {initial} from '../../core/memory/memory.mjs';
 import {initial as coreInitial} from '../../core/memory/memory.mjs';
 import {createMemoryEditor as pureEditor} from '../../core/memory/editor.mjs';
 

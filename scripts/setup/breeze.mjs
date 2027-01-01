@@ -1,7 +1,7 @@
 import {existsSync,readFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
-import {hasEngine,readVoicePaths,speechRunner} from '../../src/calls/voice-paths.mjs';
-import {isBreeze} from '../../src/calls/tts-models.mjs';
+import {hasEngine,readVoicePaths,speechRunner} from '../../providers/tts/voice-paths.mjs';
+import {isBreeze} from '../../providers/tts/tts-models.mjs';
 import {regular,save} from './files.mjs';
 import {chineseVoiceStatus} from './tts.mjs';
 

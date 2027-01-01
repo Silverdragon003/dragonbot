@@ -10,7 +10,7 @@ import {tmpdir} from 'node:os';
 import {basename,dirname,join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {promisify} from 'node:util';
-import {projectRoot} from '../src/paths.mjs';
+import {projectRoot} from '../platform/paths.mjs';
 
 const parent=realpathSync.native(tmpdir()),dir=mkdtempSync(join(parent,'db3-standalone-'));
 const root=join(dir,'虚构档案'),master=join(dir,'key'),app=join(dir,'app');

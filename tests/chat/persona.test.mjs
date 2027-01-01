@@ -1,8 +1,8 @@
 import {test} from 'node:test';
 import {strict as assert} from 'node:assert';
-import {createDialogue} from '../../src/chat/dialogue.mjs';
-import {answer} from '../../src/chat/model.mjs';
-import {introduction,persona} from '../../src/chat/persona.mjs';
+import {createDialogue} from '../../apps/server/dialogue.mjs';
+import {answer} from '../../providers/llm/model.mjs';
+import {introduction,persona} from '../../providers/llm/persona.mjs';
 
 test('QQ character introduction is a local owner command and does not enter the memory model',async()=>{
   let calls=0;

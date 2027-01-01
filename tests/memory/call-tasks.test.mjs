@@ -5,11 +5,11 @@ import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setImmediate as flush} from 'node:timers/promises';
-import {createDialogue} from '../../src/chat/dialogue.mjs';
-import {createTaskScope} from '../../src/core/tasks.mjs';
-import {initial} from '../../src/memory/memory.mjs';
-import {openVault} from '../../src/memory/vault.mjs';
-import {callTicket,callTurns} from '../../src/memory/call-review.mjs';
+import {createDialogue} from '../../apps/server/dialogue.mjs';
+import {createTaskScope} from '../../core/scheduler/tasks.mjs';
+import {initial} from '../../core/memory/memory.mjs';
+import {openVault} from '../../platform/storage/vault.mjs';
+import {callTicket,callTurns} from '../../core/memory/call-review.mjs';
 
 const at=Date.UTC(2026,4,5,10);
 const week=7*24*3600000;

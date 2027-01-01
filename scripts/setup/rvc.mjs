@@ -1,7 +1,7 @@
 import {existsSync,readFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
-import {readVoicePaths} from '../../src/calls/voice-paths.mjs';
-import {rvcCatalog} from '../../src/calls/rvc-settings.mjs';
+import {readVoicePaths} from '../../providers/tts/voice-paths.mjs';
+import {rvcCatalog} from '../../providers/conversion/rvc-settings.mjs';
 import {regular,save} from './files.mjs';
 
 // A link to a trusted installation, not a second copy. Never import a model,

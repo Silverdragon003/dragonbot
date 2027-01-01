@@ -5,8 +5,8 @@ import fs from 'node:fs';
 import {syncBuiltinESMExports} from 'node:module';
 import {EventEmitter} from 'node:events';
 import {PassThrough} from 'node:stream';
-import {openSpeech} from '../../src/calls/live-speech.mjs';
-import {createVoiceReplies} from '../../src/chat/voice-reply.mjs';
+import {openSpeech} from '../../providers/tts/live-speech.mjs';
+import {createVoiceReplies} from '../../plugins/qq/voice-reply.mjs';
 
 const pcm=Buffer.alloc(11520,1).toString('base64');
 const audio={fmt:'wav',sound:'A'.repeat(110),duration:400};

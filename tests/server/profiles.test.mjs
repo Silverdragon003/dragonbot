@@ -5,11 +5,11 @@ import {randomBytes} from 'node:crypto';
 import {chmodSync,existsSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,rmSync,symlinkSync,unlinkSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {openProfiles} from '../../src/server/profiles.mjs';
-import {createProtection} from '../../src/platform/protection.mjs';
-import {profileDir,parseCompanion} from '../../src/companion.mjs';
-import {projectRoot} from '../../src/paths.mjs';
-import {companionScope} from '../../src/memory/vault.mjs';
+import {openProfiles} from '../../apps/server/profiles.mjs';
+import {createProtection} from '../../platform/runtime/protection.mjs';
+import {profileDir,parseCompanion} from '../../providers/profile.mjs';
+import {projectRoot} from '../../platform/paths.mjs';
+import {companionScope} from '../../platform/storage/vault.mjs';
 
 function sandbox(t){
   const dir=mkdtempSync(join(tmpdir(),'dragon-profiles-'));

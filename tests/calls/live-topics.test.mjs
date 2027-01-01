@@ -3,16 +3,16 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import {setImmediate as flush} from 'node:timers/promises';
-import {conversation,mandarinLine} from '../../src/calls/live-hybrid.mjs';
-import {answer} from '../../src/chat/model.mjs';
-import {createDialogue} from '../../src/chat/dialogue.mjs';
-import {initial} from '../../src/memory/memory.mjs';
-import {liveSession,listenSession} from '../../src/calls/live-model.mjs';
-import {topicPolicy} from '../../src/calls/call-options.mjs';
+import {conversation,mandarinLine} from '../../apps/call/live-hybrid.mjs';
+import {answer} from '../../providers/llm/model.mjs';
+import {createDialogue} from '../../apps/server/dialogue.mjs';
+import {initial} from '../../core/memory/memory.mjs';
+import {liveSession,listenSession} from '../../providers/realtime/live-model.mjs';
+import {topicPolicy} from '../../providers/realtime/call-options.mjs';
 
 function phone(){
   const window={};
-  runInNewContext(readFileSync(new URL('../../web/call/live-topics.js',import.meta.url),'utf8'),{window});
+  runInNewContext(readFileSync(new URL('../../apps/call/client/live-topics.js',import.meta.url),'utf8'),{window});
   let ms=0,enabled=true,id=0;
   const opened=[],closed=[],offers=[];
   const c=window.AstraTopics({now:()=>ms,makeId:()=>String(++id),offer:(ref,detail)=>{opened.push(ref);offers.push({ms,...detail});return true;},
@@ -499,7 +499,7 @@ test('Optional glimpse uses only the call, one low-resolution image and no priva
   assert.doesNotMatch(JSON.stringify(payload),/不该传递的偏好|某段旧私聊|一段旧回答/);
 });
 function liveCues(ideas=false){
-  const code=readFileSync(new URL('../../web/call/live-client.js',import.meta.url),'utf8');
+  const code=readFileSync(new URL('../../apps/call/client/live-client.js',import.meta.url),'utf8');
   assert.doesNotMatch(code,/nativeJapanese/);
   const start=code.indexOf('function reportSharing(');
   const report=code.slice(start,code.indexOf('\n}',start)+2);

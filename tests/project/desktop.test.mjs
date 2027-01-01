@@ -4,8 +4,8 @@ import {spawnSync} from 'node:child_process';
 import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {projectRoot} from '../../src/paths.mjs';
-import {callRanges,captionMenu} from '../../src/calls/call-options.mjs';
+import {projectRoot} from '../../platform/paths.mjs';
+import {callRanges,captionMenu} from '../../providers/realtime/call-options.mjs';
 
 test('The Windows launcher stays portable across spaces and non-ASCII installation paths', () => {
   const launcher = readFileSync(join(projectRoot, '启动 DragonBot.cmd'), 'utf8');

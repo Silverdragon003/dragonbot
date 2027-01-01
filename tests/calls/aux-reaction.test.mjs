@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {avatarDefaults} from '../../src/calls/avatar.mjs';
-import {createAuxReactions,judgeReaction,reactionPayload} from '../../src/calls/aux-reaction.mjs';
-import {createProvider} from '../../src/chat/provider.mjs';
-import {deepseekEndpoint,officialEndpoint,parseCompanion} from '../../src/companion.mjs';
-import {CodexSession} from '../../src/subscription/codex.mjs';
+import {avatarDefaults} from '../../apps/call/avatar.mjs';
+import {createAuxReactions,judgeReaction,reactionPayload} from '../../providers/realtime/aux-reaction.mjs';
+import {createProvider} from '../../providers/llm/provider.mjs';
+import {deepseekEndpoint,officialEndpoint,parseCompanion} from '../../providers/profile.mjs';
+import {CodexSession} from '../../providers/subscription/codex.mjs';
 
 const settings={
   expressions:{face_1:{kind:'param',id:'ParamCheek'},face_2:{kind:'preset',id:'shy'},annoyed:{kind:'off'}},

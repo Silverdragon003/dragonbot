@@ -4,8 +4,8 @@ import {spawnSync} from 'node:child_process';
 import {mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {projectRoot, promptFile} from '../../src/paths.mjs';
-import {readVoicePaths} from '../../src/calls/voice-paths.mjs';
+import {projectRoot, promptFile} from '../../platform/paths.mjs';
+import {readVoicePaths} from '../../providers/tts/voice-paths.mjs';
 import {checkPath, checkText, collect} from '../../scripts/source.mjs';
 
 function sandbox(t) {

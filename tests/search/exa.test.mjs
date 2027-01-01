@@ -4,12 +4,12 @@ import {randomBytes} from 'node:crypto';
 import {mkdtempSync,rmSync,readFileSync,readdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {createDialogue} from '../../src/chat/dialogue.mjs';
-import {createExa,exaPages,exaRequest} from '../../src/search/exa.mjs';
-import {readExa} from '../../src/chat/model.mjs';
-import {initial} from '../../src/memory/memory.mjs';
-import {openVault} from '../../src/memory/vault.mjs';
-import {webPlan,wantsCitation,groundExa,readWebResult} from '../../src/search/web.mjs';
+import {createDialogue} from '../../apps/server/dialogue.mjs';
+import {createExa,exaPages,exaRequest} from '../../plugins/search/exa.mjs';
+import {readExa} from '../../providers/llm/model.mjs';
+import {initial} from '../../core/memory/memory.mjs';
+import {openVault} from '../../platform/storage/vault.mjs';
+import {webPlan,wantsCitation,groundExa,readWebResult} from '../../plugins/search/web.mjs';
 
 const url='https://obs.example.org/photo/blue';
 const title='观测站的蓝星图';
