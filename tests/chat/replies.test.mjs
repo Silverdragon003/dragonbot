@@ -168,6 +168,19 @@ test('Real SDK sends three replies with one incoming ID, unique sequences and me
   t.diagnostic('Observed gaps (ms) '+gaps.join(', '));
   assert.ok(gaps[0]>=500&&gaps[1]>=1950);
 });
+test('Only anchored group replies accept sequences four and five',async()=>{
+  const sent=[];
+  const bot={send:async packet=>({id:sent.push(packet.extra.msg_seq)}),sendText:async()=>({id:'push'})};
+  const group={scope:'group',targetId:'room',msgId:'original'};
+  for(const seq of [1,2,3,4,5])await sendQQ(bot,group,'test',seq);
+  for(const seq of [0,1.5,6,undefined])await assert.rejects(sendQQ(bot,group,'bad',seq),/sequence/);
+  for(const seq of [4,5])await assert.rejects(sendQQ(bot,msg('test').replyTarget,'bad',seq),/sequence/);
+  const push={scope:'group',targetId:'room'};
+  await assert.rejects(sendQQ(bot,push,'bad',1),/anchor/);
+  assert.equal((await sendQQ(bot,push,'test')).id,'push');
+  assert.deepEqual(sent,[1,2,3,4,5]);
+});
+
 test('One unconfirmed send stops the chain and never turns into a proactive push',async()=>{
   const requests=[];
   const fake={send:async b=>{requests.push(b);return {};},sendText:async()=>{throw Error('push');}};

@@ -25,6 +25,8 @@ import {changedRoutes,modelFor} from './calls/tts-models.mjs';
 import {styleMenu} from './calls/voice-styles.mjs';
 import {callRanges,captionMenu} from './calls/call-options.mjs';
 import { createDialogue } from './chat/dialogue.mjs';
+import {createGroups} from './chat/groups.mjs';
+import {groupReply} from './chat/group-model.mjs';
 import { createExa } from './search/exa.mjs';
 import { answer,searchWeb,readExa,composeSearch,composeInvite,countInput,summarize,reviewCall,biliModel } from './chat/model.mjs';
 import { sendQQ } from './chat/replies.mjs';
@@ -41,7 +43,7 @@ const emit=(type,extra={})=>process.stdout.write(JSON.stringify({type,...extra})
 let key=process.env.OPENAI_API_KEY;
 delete process.env.OPENAI_API_KEY;
 const recall=createRecall();
-let bot, endScan, configure, editMemory, localCall, localBili, disconnect, refreshRvc, active=false, memoryKey, testOnce=false, liveOnce=false;
+let bot, groups, endScan, configure, editMemory, localCall, localBili, disconnect, refreshRvc, active=false, memoryKey, testOnce=false, liveOnce=false;
 const sharedRoot=dataRoot();
 let folder=sharedRoot,pendingLogin,pendingChoices,confirmBinding=false,subscriptionCatalog,speech;
 let studio,native,phone,voiceLibrary,importVoice,reloadVoices,voiceChanges,voiceReplies,changeQQ,closing=false;
@@ -201,7 +203,7 @@ function startProfile(login){
       void dialogue.tick({test:true});
     }
   }
-  setInterval(()=>{void dialogue.tick();void dialogue.publicTick()?.catch(()=>{});},60000).unref();
+  setInterval(()=>{void dialogue.tick();void dialogue.publicTick()?.catch(()=>{});groups?.tick();},60000).unref();
   if(!login)return dialogue.localReady();
 
   // No QQ imports, connection or QR request on the local-only path. Even
@@ -212,6 +214,8 @@ function startProfile(login){
     const epoch=++transport;
     const current=()=>!closing&&epoch===transport;
     const old=bot;
+    groups?.reset();
+    groups=undefined;
     bot=undefined;
     old?.stop();
     if(!enabled)return offline('paused');
@@ -222,16 +226,46 @@ function startProfile(login){
       qqVoice=voice;
       bot=new QQBot({appId:String(login.appId),appSecret:login.appSecret,markdownSupport:false});
       let online=false;
-      const ready=()=>{if(current()){online=true;connected();}};
+      const session=bot;
+      const role=companion.id==='astra'?'astra':companion.promptPreset;
+      const ready=()=>{
+        if(!current())return;
+        online=true;
+        if(!groups&&(role==='astra'||role==='whale'))groups=createGroups({
+          role,relay:item=>emit('groupRelay',item),status:(state,room,extra)=>emit('groupStatus',{state,room,...extra}),
+          scope:async id=>(await session.api.get('/v2/groups/'+encodeURIComponent(id)+'/bot_state'))?.recv_msg_setting,
+          getName:async id=>{
+            const info=await session.api.get('/v2/groups/'+encodeURIComponent(id)+'/info');
+            if(info?.group_openid===id)return info.group_name;
+          },
+          ask:job=>groupReply(job,(payload,options)=>request(key,payload,options)),
+          send:(target,text,seq)=>{
+            if(!current()||!online)throw Error('offline');
+            return sendQQ(session,target,text,seq);
+          }
+        });
+        connected();
+      };
       bot.on('ready',ready);
       bot.on('resumed',ready);
       bot.on('disconnected',ev=>{
         if(!current())return;
         online=false;
+        groups?.reset();
+        groups=undefined;
         offline(ev?.willReconnect?'retry':'disconnected');
       });
       bot.on('error',()=>{if(current()&&!online)offline('retry');});
-      bot.on('message',(_ctx,msg)=>{if(current()&&online)return dialogue.handle(msg);});
+      bot.on('rawEvent',event=>{if(current()&&online)groups?.raw(event);});
+      bot.on('message',(_ctx,msg)=>{
+        if(!current()||!online)return;
+        // A fresh login may finish owner pairing after the gateway is ready.
+        if(msg?.kind==='group'){
+          if(login.userOpenid)groups?.message(msg);
+          return;
+        }
+        return dialogue.handle(msg);
+      });
       await bot.start();
     }catch(e){
       if(current()){
@@ -284,6 +318,10 @@ input.on('line',async line=>{
     }
     const voiceImport=item?.type==='import'&&['voice','voiceEdit'].includes(item.kind);
     if(line.length>(voiceImport?32768:8192))return;
+    if(['groupSetup','groupRestore','groupProactive','groupRelay','groupStop'].includes(item?.type)){
+      groups?.control(item);
+      return;
+    }
     if(item?.type==='refreshVoices'){reloadVoices?.(false,item.removed);return;}
     if(item?.type==='import'||item?.type==='export'){
       if(!Number.isSafeInteger(item.request)||item.request<1||!['preview','apply'].includes(item.action))return;
@@ -382,6 +420,7 @@ input.on('line',async line=>{
 });
 input.on('close',()=>{
   closing=true;
+  groups?.reset(false);
   phone?.cancel();
   native?.close();
   studio?.close();
