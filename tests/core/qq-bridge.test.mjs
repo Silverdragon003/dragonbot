@@ -14,6 +14,7 @@ import {fileURLToPath} from 'node:url';
 // Keep stdin open until the actual managed worker has acknowledged startup.
 const helper=fileURLToPath(new URL('../support/offline-bridge.mjs',import.meta.url));
 const login={appId:'blocked',appSecret:'mock',userOpenid:'owner'};
+const withoutBili=process.env.DRAGONBOT_TEST_MISSING_BILI==='1';
 const cases=[
   ['unbound',{},'unbound'],
   ['paused',{login:{...login,paused:true}},'paused'],
@@ -33,14 +34,15 @@ for(const [mode,config,state] of cases)test('managed bridge without Tencent SDK:
     const done=once(child,'close');
     const write=value=>child.stdin.write(JSON.stringify({v:1,...value})+'\n');
     const lines=createInterface({input:child.stdout});
-    let reported=false,ready=false,result;
+    let reported=false,ready=false,result,unavailable=0;
     try{
       write({memoryKey:randomBytes(32).toString('base64'),...(!config.offlineOnly&&{openaiKey:'synthetic'}),
-        ...config,plugins:{bilibili:false,...config.plugins}});
+        ...config,plugins:{bilibili:withoutBili,...config.plugins}});
       for await(const line of lines){
         const event=JSON.parse(line);
         assert.equal(event.v,1);
         assert.doesNotMatch(line,/mock|synthetic|appSecret|userOpenid/);
+        if(event.type==='biliState'&&event.phase==='unavailable'&&event.signed===false)unavailable++;
         if(event.qqState===state)reported=true;
         if(event.type==='workerReady'){
           ready=true;
@@ -51,6 +53,7 @@ for(const [mode,config,state] of cases)test('managed bridge without Tencent SDK:
       }
     }finally{child.stdin.end();await done;}
     assert(ready&&reported,'No local-ready state: '+errors.slice(0,700));
+    assert.equal(unavailable,withoutBili&&!config.offlineOnly?1:0);
     assert.equal(result,mode==='paused'?'ok':'unavailable');
     assert.equal(existsSync(join(dir,child.pid+'.sdk')),false);
     assert.equal(child.exitCode,0);

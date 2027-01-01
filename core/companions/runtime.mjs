@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {createWriteLane} from '../scheduler/lane.mjs';
+import {createSerialLane} from '../scheduler/lane.mjs';
 import {createUsage} from '../events/usage.mjs';
 import {createContext,readDigest} from '../memory/context.mjs';
 import {createMemoryEditor} from '../memory/editor.mjs';
@@ -19,7 +19,11 @@ export function createRuntime({
   contextPolicy,recall=createRecall(),state=()=>{},onEvent,rehearsal=false
 }){
   if(typeof id!=='string'||!id.trim()||id.length>128)throw new TypeError('companion id');
-  const lane=createWriteLane();
+  const messages=createSerialLane(),commits=createSerialLane();
+  const pending=()=>messages.pending+commits.pending;
+  async function drain(){
+    do{await Promise.all([messages.drain(),commits.drain()]);}while(pending());
+  }
   const usage=createUsage(id,onEvent);
   const memory=createContext({count,summarize,policy:contextPolicy,now});
   const edit=editor??createMemoryEditor(contextPolicy,now);
@@ -29,7 +33,7 @@ export function createRuntime({
   const active=()=>running&&!!data&&!fault;
 
   const reviews=createCallTasks({
-    now,recall,enqueue:lane.enqueue,
+    now,recall,enqueue:commits.enqueue,
     get:()=>active()?{data,session,owner:owner(),stamp,connection:epoch,
       allowFollow:!!data.enabled&&allowFollow()}:null,
     archive(next,turns){
@@ -37,12 +41,12 @@ export function createRuntime({
       const before=session;
       session=[...session,...turns];
       if(!save(next)){session=before;return false;}
-      state('online');
+      if(!messages.pending)state('online');
       return true;
     },
     save(next){
       const saved=save(next,true);
-      if(saved&&lane.pending===1)state('online');
+      if(saved&&pending()===1)state('online');
       return saved;
     },
     reviewCall:reviewCall&&(input=>usage.measure(runId,'review',()=>reviewCall(input)))
@@ -112,7 +116,7 @@ export function createRuntime({
   function editMemory(req){
     if(!active()||!storage)return {result:'offline'};
     return edit(data,req,epoch,change=>{
-      if(lane.pending)return 'busy';
+      if(pending())return 'busy';
       const blocked=canEdit();
       if(blocked&&blocked!=='calling')return blocked;
       if(data.pendingCalls?.length)return 'review';
@@ -144,9 +148,19 @@ export function createRuntime({
     return false;
   }
   function converse(query,ctx,live){
-    const run=runId;
+    // While the model summarizes the initial snapshot, a completed call
+    // may append confirmed turns. Never overwrite that suffix on compression.
+    const run=runId,source=session,prior=data.digest;
+    const publish=(next,tail)=>{
+      if(prior!==data.digest||source.length>session.length)return false;
+      if(source!==session){
+        if(!source.every((turn,i)=>turn===session[i]))return false;
+        tail=tail.concat(session.slice(source.length));
+      }
+      return commit(next,tail);
+    };
     const signal=ctx.signal?AbortSignal.any([ctx.signal,lifetime.signal]):lifetime.signal;
-    return memory.run({turns:session,digest:data.digest,query,ctx:{...ctx,signal},ask,commit,
+    return memory.run({turns:source,digest:prior,query,ctx:{...ctx,signal},ask,commit:publish,
       live:()=>runId===run&&!fault&&!signal.aborted&&live(),
       onStart:name=>{usage.start();state(name);},onSpent:r=>usage.spent(r,run,ctx.mode)});
   }
@@ -163,9 +177,10 @@ export function createRuntime({
   }
   const profile=Object.freeze({
     id,now,usage,memory,recall,load,start,stop,clear,invalidate,editMemory,readContext,
-    finishCall:reviews.finish,save,converse,enqueue:lane.enqueue,drain:lane.drain,
+    archiveCall:reviews.archiveCall,finishCall:reviews.finish,waitForReviews:reviews.waitForReviews,
+    save,converse,enqueueMessage:messages.enqueue,drain,
     beginChat:(text,flags)=>beginChat(profile,text,flags),
-    get pending(){return lane.pending;},get epoch(){return epoch;},get stamp(){return stamp;},
+    get pending(){return pending();},get epoch(){return epoch;},get stamp(){return stamp;},
     get runId(){return runId;},get signal(){return lifetime.signal;},
     get active(){return active();},get data(){return data;},get session(){return session;},
     get fault(){return fault;},get running(){return running;},get persistent(){return !!storage;}

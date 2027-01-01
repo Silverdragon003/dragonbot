@@ -1,3 +1,5 @@
+import {untilAborted} from '../scheduler/cancel.mjs';
+
 // One recognizer per answered call. Its adapter opens the audio lazily so
 // a rejected/replayed packet never reaches the decoder. A phrase starts at
 // its first packet's sequence number; continuations keep that phrase ID.
@@ -7,7 +9,7 @@ export function localSession({recognizer,hybrid,sight,remember,signal,onClosed,n
   function close(){
     if(closed)return;
     closed=true;draft='';
-    recognizer.close();
+    try{Promise.resolve(recognizer.close()).catch(()=>{});}catch{}
     const turns=remember?hybrid.resume():[];
     hybrid.stop();
     onClosed({graceful:true,turns});
@@ -28,7 +30,7 @@ export function localSession({recognizer,hybrid,sight,remember,signal,onClosed,n
       last=seq;prior=end;
       // Only the final packet contributes to the latency after speech ends.
       const measure=timing&&!more?{seq,at:performance.now()}:null;
-      const words=await recognizer.recognize(pcm);
+      const words=await untilAborted(signal,()=>recognizer.recognize(pcm,signal));
       if(measure)measure.asrMs=performance.now()-measure.at;
       if(closed||signal.aborted)return false;
       if(typeof words!=='string')throw Error('invalid transcript');

@@ -10,7 +10,7 @@ import {collect} from './source.mjs';
 import {projectRoot} from '../platform/paths.mjs';
 
 const version='3.0.0-dev';
-const supported=new Set(['server','desktop','container']);
+const supported=new Set(['core','server','desktop','container']);
 const panel=['app.js','app.css','index.html','icon.ico'];
 const format=value=>Buffer.from(JSON.stringify(value,null,2)+'\n');
 const digest=data=>createHash('sha256').update(data).digest('hex');
@@ -19,7 +19,7 @@ const write=(dir,file,bytes)=>{
   writeFileSync(join(dir,file),bytes,{flag:'wx',mode:0o644});
 };
 const shared=new Set(['LICENSE','config.example.json','scripts/dragonbot.mjs','scripts/check-headless.mjs',
-  'docs/THIRD_PARTY_NOTICES.md','docs/3.0-后台与切换.md','docs/3.0-Web管理.md','docs/3.0-跨平台.md']);
+  'docs/3.0-Core.md','scripts/check-core.mjs','docs/THIRD_PARTY_NOTICES.md','docs/3.0-后台与切换.md','docs/3.0-Web管理.md','docs/3.0-跨平台.md']);
 const desktopFiles=new Set(['scripts/desktop.mjs','scripts/call-fixture.mjs','scripts/call-timing-fixture.mjs','scripts/check-desktop.mjs',
   'scripts/check-desktop-media.mjs','docs/3.0-桌面预览.md']);
 function selected(path,kind){
@@ -29,8 +29,36 @@ function selected(path,kind){
   return kind==='desktop'&&(path.startsWith('apps/desktop/')||desktopFiles.has(path));
 }
 
+function fingerprint(files,kind){
+  files.set('preview.json',format({version,kind,protocol:1,files:Object.fromEntries(
+    [...files].map(([path,bytes])=>[path,digest(bytes)]).sort(([a],[b])=>a<b?-1:1))}));
+  return files;
+}
+
+// An independent library distribution. No management UI build, bridge,
+// credential handling, platform files or inference weights.
+function corePayload(source){
+  const files=new Map();
+  for(const [file,bytes] of source){
+    if(/^core\/(?:package\.json|[\w/-]+\.(?:mjs|d\.mts))$/.test(file))files.set(file,bytes);
+  }
+  for(const file of ['LICENSE','scripts/check-core.mjs','sdk/example.mjs',
+    'sdk/audio/index.mjs','sdk/audio/index.d.mts','sdk/audio/testing.mjs','sdk/audio/testing.d.mts']){
+    files.set(file,source.get(file));
+  }
+  for(const file of ['core/index.mjs','core/index.d.mts','core/package.json','docs/3.0-Core.md',...files.keys()]){
+    if(!source.get(file)?.length)throw Error('核心包缺少 '+file);
+  }
+  const meta=JSON.parse(files.get('core/package.json'));
+  if(meta.version!==version||meta.name!=='@dragonbot/core'||meta.dependencies||meta.scripts)
+    throw Error('请检查核心包的版本和依赖');
+  files.set('README.md',Buffer.from(source.get('docs/3.0-Core.md').toString('utf8').replaceAll('](../','](')));
+  return fingerprint(files,'core');
+}
+
 export function payload(kind,source,assets){
-  if(!supported.has(kind))throw Error('请选择 server、desktop 或 container。');
+  if(!supported.has(kind))throw Error('请选择 core、server、desktop 或 container。');
+  if(kind==='core')return corePayload(source);
   const files=new Map([...source].filter(([path])=>selected(path,kind)));
   for(const path of panel){
     if(!assets.get(path)?.length)throw Error('缺少管理页面文件 '+path);
@@ -74,9 +102,7 @@ export function payload(kind,source,assets){
       '本预览包不含个人档案、模型权重、Electron 二进制或 2.x 安装器。原有档案的正式切换和回退请使用完整开发源码。','');
     files.set('README.md',Buffer.from(steps.join('\n')));
   }
-  files.set('preview.json',format({version,kind,protocol:1,files:Object.fromEntries(
-    [...files].map(([path,bytes])=>[path,digest(bytes)]).sort(([a],[b])=>a<b?-1:1))}));
-  return files;
+  return fingerprint(files,kind);
 }
 
 async function compile(source){
@@ -111,8 +137,8 @@ export function checkArchive(zipped,name,files,extract){
   }
 }
 export async function buildPreview(kind,output,{extract=false}={}){
-  if(!supported.has(kind)||kind==='container'&&extract)throw Error('用法：node scripts/preview-package.mjs server|desktop|container [全新的输出目录] [--extract]');
-  const source=collect(),files=payload(kind,source,await compile(source));
+  if(!supported.has(kind)||kind==='container'&&extract)throw Error('用法：node scripts/preview-package.mjs core|server|desktop|container [全新的输出目录] [--extract]');
+  const source=collect(),files=payload(kind,source,kind==='core'?undefined:await compile(source));
   const name='DragonBot-'+version+'-'+kind;
   const dir=output?resolve(output):join(projectRoot,'dist',name);
   mkdirSync(dirname(dir),{recursive:true});

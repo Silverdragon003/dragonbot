@@ -20,7 +20,11 @@
     "test:core": "node --test \"tests/core/*.test.mjs\"",
     "check:core": "node scripts/check-core.mjs",
     "check": "node scripts/source.mjs && npm test",
-    "pack:source": "node scripts/source.mjs --zip"
+    "pack:core": "node scripts/preview-package.mjs core",
+    "pack:source": "node scripts/source.mjs --zip",
+    "check:plugins": "node scripts/check-plugins.mjs",
+    "check:layers": "node scripts/check-layers.mjs",
+    "check:sdk": "node apps/web/node_modules/typescript/bin/tsc --noEmit --strict --module NodeNext --target es2022 core/index.d.mts sdk/worker.d.mts sdk/audio/index.d.mts sdk/audio/testing.d.mts --allowJs --checkJs tests/core/sdk-types.mjs"
   },
   "dependencies": {
     "@tencent-connect/qqbot-connector": "1.2.0",

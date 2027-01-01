@@ -2,7 +2,7 @@
 
 ## MIT 授权范围
 
-[根目录的 MIT 许可证](../LICENSE) 适用于 DragonBot 已确认授权的自研代码，包括根目录的启动、安装和更新脚本，以及 `desktop/`、`src/`、`web/`、`voice/`、`scripts/` 和 `tests/` 中的自研程序和测试。
+[根目录的 MIT 许可证](../LICENSE) 适用于 DragonBot 已确认授权的自研代码，包括根目录的启动、安装和更新脚本，以及 `core/`、`sdk/`、`apps/`、`providers/`、`plugins/`、`platform/`、`desktop/`、`src/`、`web/`、`voice/`、`scripts/` 和 `tests/` 中的自研程序和测试。
 
 以下六个文件也按同一份 MIT 许可证授权，可以单独复用、修改、分发或商用。复制或分发全部或实质性部分时，请保留原版权和许可声明。
 

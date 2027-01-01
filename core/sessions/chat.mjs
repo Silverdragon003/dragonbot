@@ -27,7 +27,11 @@ export function beginChat(profile,text,{image=false,direct=false}={}){
     turn.assistant=sent;
     const allowed=restorable(turn);
     if(allowed&&!kept)profile.session.push(turn);
-    if(!allowed&&kept)profile.session.pop();
+    if(!allowed&&kept){
+      // A call may have ended while the next bubble was in flight.
+      const at=profile.session.indexOf(turn);
+      if(at>=0)profile.session.splice(at,1);
+    }
     kept=allowed;
     return complete||profile.save();
   }
@@ -41,7 +45,7 @@ export function beginChat(profile,text,{image=false,direct=false}={}){
       if(learn(data,text,response,now(),ctx.notes))await recall.sync(data);
     }
     if(!valid())return false;
-    delay(data,now());
+    delay(profile.data,now());
     return profile.save();
   }
   return Object.freeze({ctx,retrieve,checkpoint,finish,

@@ -69,19 +69,23 @@ Electron 管理页 ─┼── 管理接口 ── Node.js 后台 ─┬── 
 - **语音服务退出。** 当前合成请求以失败结束，已经开播的片段不重播。后续请求可重新预热。模型加载失败不影响文字聊天，也不触发其他供应商的调用。
 - **后台退出。** 子进程在控制通道断开后停止接单并退出。重启时先确认旧进程、独占锁和未完成的提交记录。不能自动恢复已经断开的麦克风、摄像头或屏幕共享会话。
 
-### 建议的代码布局
+### 代码布局与入口
 
 ```text
 core/          companions  sessions  scheduler  memory  audio  events
-providers/     realtime  llm  asr  tts  vision  conversion
+providers/     realtime  llm  asr  tts  vision  conversion  subscription  embedding
 plugins/       qq  bilibili  search  proactive
 apps/          server  web  desktop  call
-platform/      windows  linux  macos
+platform/      windows  linux  macos  runtime  storage
 sdk/           类型、消息校验、模拟后端和接口测试
 voice/         现有 Python 推理进程
 ```
 
-这是目标目录。先在原位置提取接口，等调用方切换后再移动文件。核心定义自己需要的接口，后台启动时注入实现。核心目录不能导入 Electron、WPF、具体模型包或 B 站 SDK。跨进程消息即使用了 TypeScript，也要在接收端校验。
+这一布局已经落到 `dev/3.0`。在[独立示例](3.0-Core.md)中，宿主可以只加载 [Core](../core/index.mjs)。实际后台从[启动命令](../scripts/dragonbot.mjs)进入，[主进程](../apps/server/host.mjs)负责档案和子进程，[伙伴入口](../apps/server/bridge.mjs)组装供应商与插件。[渠道协调代码](../apps/server/dialogue.mjs)和独立示例调用同一个[伙伴运行时](../core/companions/runtime.mjs)，按伙伴管理历史、通话、整理和跟进。
+
+核心定义自己需要的接口，宿主注入实现。核心不能导入 Electron、WPF、具体模型包或平台 SDK。[工作进程消息](../sdk/worker.mjs)在接收端校验版本、类型和请求编号。[依赖检查](../scripts/check-layers.mjs)在构建时检查静态导入、类型导入和动态加载的位置。
+
+旧 `desktop/` 和 `src/` 保留 Windows 面板及其兼容入口。已有向量记忆的依赖安装位置仍在 `src/memory/engine/`，由向量适配器按需加载。开发新功能时，先按上面的模块分工选择目录。
 
 ## 03　从第二个流式 TTS 开始
 
@@ -190,7 +194,7 @@ interface ReadyVoice {
 
 跨进程重试沿用原任务 ID。用同一份加密记录保存提交标识和变更，重复执行只产生一次效果。恢复时核对账号、记忆开关、来源范围和任务期限，检查失败就停止。**兼容期禁止给 2.x 添加它不能读取的字段**，需要跨文件写入的操作先记加密恢复记录，重启核对提交前后的版本再决定是否补完。
 
-已有[通话整理逻辑](../core/memory/call-review.mjs)和[并发测试](../tests/memory/call-review.test.mjs)作为回归基线。这里提出的通用任务接口和删除保护仍需验证。
+已有[通话整理逻辑](../core/memory/call-review.mjs)和[并发测试](../tests/memory/call-review.test.mjs)作为回归基线。[任务调度](../core/scheduler/tasks.mjs)和[通话提交](../core/memory/call-tasks.mjs)分别处理取消与校验。聊天按消息顺序执行，通话整理使用独立的短提交队列。[并发用例](../tests/core/companion.test.mjs)也覆盖了摘要生成中途挂断和停机后的迟到结果。
 
 ## 05　用 B 站验证插件边界
 

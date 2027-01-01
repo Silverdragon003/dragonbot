@@ -64,3 +64,27 @@ test('only an exact archive, with all payload bytes and no extra names, passes r
   assert.throws(()=>archive({...clean,'DragonBot/../hidden':data}));
   assert.throws(()=>archive({...clean,'extra':data}));
 });
+
+test('standalone Core distribution is complete with no app, provider, credential, weights or build tools',()=>{
+  const files=payload('core',source);
+  const info=JSON.parse(files.get('preview.json'));
+  assert.equal(info.kind,'core');
+  const meta=JSON.parse(files.get('core/package.json'));
+  assert.equal(meta.name,'@dragonbot/core');
+  assert.equal(meta.dependencies,undefined);
+  assert.equal(meta.version,info.version);
+  assert.equal(Object.keys(info.files).length,files.size-1);
+  for(const [file,hash] of Object.entries(info.files)){
+    assert.match(file,/^(?:core\/|sdk\/(?:audio\/|example\.mjs$)|scripts\/check-core\.mjs$|README\.md$|LICENSE$)/);
+    assert.equal(createHash('sha256').update(files.get(file)).digest('hex'),hash);
+  }
+  for(const [file] of source)if(file.startsWith('core/'))assert.ok(files.has(file),file);
+  const intro=files.get('README.md').toString('utf8');
+  for(const [,target] of intro.matchAll(/\]\(([^)]+)\)/gu))assert.ok(files.has(target),target);
+  const missing=new Map(source);
+  missing.delete('core/index.d.mts');
+  assert.throws(()=>payload('core',missing),/index\.d\.mts/);
+  const wrong=new Map(source);
+  wrong.set('core/package.json',Buffer.from(JSON.stringify({...meta,dependencies:{example:'1'}})));
+  assert.throws(()=>payload('core',wrong),/核心包/);
+});

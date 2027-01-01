@@ -2,6 +2,7 @@
 // Hosts choose the storage and model; this example keeps everything in RAM.
 import {createCompanion,voiceCaps} from '../core/index.mjs';
 import assert from 'node:assert/strict';
+import {pathToFileURL} from 'node:url';
 
 export async function runExample(){
   let data;
@@ -92,3 +93,6 @@ export async function runExample(){
   await reloaded.stop();
   return result;
 }
+
+if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url)
+  console.log(JSON.stringify(await runExample()));

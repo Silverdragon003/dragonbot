@@ -1,3 +1,4 @@
+import {searchWeb} from '../../plugins/search/service.mjs';
 import {strict as assert} from 'node:assert';
 import {test} from 'node:test';
 import {randomBytes} from 'node:crypto';
@@ -7,7 +8,7 @@ import {tmpdir} from 'node:os';
 import {QQBot} from '@tencent-connect/qqbot-nodejs';
 import {dispatchEvent} from '@tencent-connect/qqbot-nodejs/protocol';
 import {webMode,webPlan,validateQuery,publicURL,readWebResult,webPayload,voicedSearch,noSources,unsafeSearch} from '../../plugins/search/web.mjs';
-import {answer,searchWeb,composeSearch} from '../../providers/llm/model.mjs';
+import {answer,composeSearch} from '../../providers/llm/model.mjs';
 import {persona} from '../../providers/llm/persona.mjs';
 import {createDialogue} from '../../apps/server/dialogue.mjs';
 import {sendQQ} from '../../plugins/qq/replies.mjs';

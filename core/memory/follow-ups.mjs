@@ -99,24 +99,3 @@ export function clearFollowUps(data){
   delete data.follow;
   for(const ticket of data.pendingCalls||[])if(ticket)ticket.allowFollow=false;
 }
-export function followCommand(data,text,ms){
-  const list=/^\/(?:待)?跟进(?:\s*(\d+))?$/.exec(text);
-  const cancel=/^\/取消跟进\s*[#＃]?\s*(\d+)$/.exec(text);
-  if(!list&&!cancel)return text.startsWith('/取消跟进')?'发 /跟进 查看编号，再发 /取消跟进 编号。':null;
-  pruneFollowUps(data,ms);
-  if(cancel){
-    const selected=data.followUps.find(f=>f.id===Number(cancel[1]));
-    return removeFollowUp(data,selected)?'已取消第 '+selected.id+' 号跟进，其他安排不变。':
-      '先发 /跟进 看编号，再发 /取消跟进 编号。';
-  }
-  const length=data.followUps.length;
-  if(!length)return '暂时没有待跟进的事。';
-  const size=10,pages=Math.ceil(length/size);
-  const page=Math.min(pages,Math.max(1,Number(list[1])||1));
-  const rows=data.followUps.slice((page-1)*size,page*size).map(f=>{
-    const time=new Date(f.at).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false});
-    return '#'+f.id+'　'+time+'　'+f.topic;
-  });
-  return ['待跟进 '+length+' 件'+(pages>1?' · 第 '+page+'/'+pages+' 页':'')+'，到时看情况再聊。',...rows,
-    (page<pages?'/跟进 '+(page+1)+' 查看下一页。':'')+'/取消跟进 编号 可单独取消。'].join('\n');
-}

@@ -122,7 +122,7 @@ export function createCallTasks({now,get,enqueue,archive,save,reviewCall,recall}
       }
     });
   }
-  function finish(pairs,from){
+  function archiveCall(pairs,from){
     // A context is issued by this run at pickup and consumed once. Neither a
     // copy of its public fields nor a replay of onClosed can grant consent.
     const grant=receipts.get(from);
@@ -131,7 +131,6 @@ export function createCallTasks({now,get,enqueue,archive,save,reviewCall,recall}
     const turns=callTurns(pairs);
     if(!turns.length)return;
     const at=now(),run=receipts;
-    let done;
     return enqueue(()=>{
       const state=get();
       if(!state||run!==receipts||state.stamp!==grant.stamp||state.connection!==grant.connection||state.owner!==grant.owner)return;
@@ -139,8 +138,12 @@ export function createCallTasks({now,get,enqueue,archive,save,reviewCall,recall}
       const ticket=reviewCall&&callTicket((data.digest?.turns||0)+session.length,turns,at,allowFollow);
       const next={...data,waiting:false};
       if(ticket)next.pendingCalls=[...data.pendingCalls,ticket];
-      if(archive(next,turns)&&ticket)done=schedule(ticket,turns);
-    }).then(()=>done);
+      if(!archive(next,turns))return {stored:false};
+      return {stored:true,review:ticket?schedule(ticket,turns):undefined};
+    });
+  }
+  async function finish(pairs,from){
+    return (await archiveCall(pairs,from))?.review;
   }
   function restore(){
     const state=get();
@@ -162,5 +165,5 @@ export function createCallTasks({now,get,enqueue,archive,save,reviewCall,recall}
     if(ready.length<data.pendingCalls.length)next.callReviewFailed=true;
     if(save(next))for(const job of ready)schedule(job.ticket,job.turns);
   }
-  return {authorize,finish,beforeSave,restore,cancel};
+  return {authorize,archiveCall,finish,beforeSave,restore,cancel,waitForReviews:scope.drain};
 }

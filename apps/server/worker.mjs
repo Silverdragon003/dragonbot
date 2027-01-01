@@ -1,11 +1,11 @@
 import {spawn} from 'node:child_process';
+import {commandLimit,eventLimit,isResult,matchesResult,resultFor,validEvent,workerVersion} from '../../sdk/worker.mjs';
 import {join,isAbsolute} from 'node:path';
 import {existsSync} from 'node:fs';
 import {projectRoot,localRoot as defaultLocal} from '../../platform/paths.mjs';
 
 export const fault=code=>Object.assign(new Error(code),{code});
 const startupErrors=new Set(['noKey','badVault','memoryError','invalidProfile','failed']);
-const responses=new Set(['controlResult','memoryResult','importResult','nativeResult','auditionResult']);
 
 export function childEnvironment({root,localRoot=defaultLocal,env=process.env}){
   if(!isAbsolute(root)||!isAbsolute(localRoot))throw fault('invalid');
@@ -63,15 +63,17 @@ export function launchBridge(options,config,observe){
     void end();
   }
   function onPacket(packet){
-    if(!packet||packet.v!==1||typeof packet.type!=='string')return fail('protocol');
+    if(!validEvent(packet))return fail('protocol');
     if(!online&&startupErrors.has(packet.type))return fail(packet.type);
     if(packet.type==='workerReady'||config.scanOnly&&packet.type==='qr'){
       online=true;
       startup.resolve();
     }
-    if(responses.has(packet.type)){
+    if(isResult(packet.type)){
       const op=pending.get(packet.request);
-      if(op){pending.delete(packet.request);op.resolve(packet);}
+      if(!op)return; // A timed-out result belongs to its original request only.
+      if(!matchesResult(op.expected,packet))return fail('protocol');
+      pending.delete(packet.request);op.resolve(packet);
       return;
     }
     observe(packet);
@@ -82,12 +84,12 @@ export function launchBridge(options,config,observe){
     tail+=chunk;
     try{
       for(let i;(i=tail.indexOf('\n'))!==-1;){
-        if(i>8000000)return fail('protocol');
+        if(i>eventLimit)return fail('protocol');
         const row=tail.slice(0,i);tail=tail.slice(i+1);
         onPacket(JSON.parse(row));
         if(closed)return;
       }
-      if(tail.length>8000000)fail('protocol');
+      if(tail.length>eventLimit)fail('protocol');
     }catch{fail('protocol');}
   });
   exit.then(()=>{
@@ -98,16 +100,18 @@ export function launchBridge(options,config,observe){
   });
   function write(item){
     if(closed||!proc.stdin.writable)throw fault('offline');
-    const line=JSON.stringify({...item,v:1});
-    if(line.length>100000||proc.stdin.writableLength>1e6)throw fault('oversize');
+    const line=JSON.stringify({...item,v:workerVersion});
+    if(line.length>commandLimit||proc.stdin.writableLength>1e6)throw fault('oversize');
     proc.stdin.write(line+'\n');
   }
   async function request(item,timeout=12000){
     if(!online||closed)throw fault('offline');
     if(pending.size>=32)throw fault('busy');
+    const expected=resultFor(item?.type);
+    if(!expected)throw fault('invalid');
     const request=++seq,op=Promise.withResolvers();
     const timer=setTimeout(()=>op.reject(fault('timeout')),timeout);
-    pending.set(request,op);
+    pending.set(request,{...op,expected});
     try{
       write({...item,request});
       return await op.promise;

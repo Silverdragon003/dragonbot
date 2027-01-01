@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import {strict as assert} from 'node:assert';
 import {createDialogue} from '../../apps/server/dialogue.mjs';
-import {initial,command,learn} from '../../core/memory/memory.mjs';
+import {initial,learn} from '../../core/memory/memory.mjs';
 import {createRecall} from '../../providers/embedding/recall.mjs';
 import {testWithBge} from '../support/bge.mjs';
 import {openVault} from '../../platform/storage/vault.mjs';

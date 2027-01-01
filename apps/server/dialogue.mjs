@@ -19,11 +19,13 @@ import {createMemoryEditor} from '../../platform/storage/editor.mjs';
 import {webPlan,webMode,webSummary,searchEngine,engineName,groundExa,wantsCitation,wantsDetail,casualReply,repeatSources,validateQuery,unsafeSearch,noSources,rejectedLink,voicedSearch} from '../../plugins/search/web.mjs';
 import {planReply,pauseMs,typingPause,multiCommand,multiEnabled,preview} from '../../plugins/qq/replies.mjs';
 import {voiceLine} from '../../plugins/qq/voice-reply.mjs';
-import {createRecall,showNotes} from '../../providers/embedding/recall.mjs';
+import {createRecall} from '../../providers/embedding/recall.mjs';
 import {introduction} from '../../providers/llm/persona.mjs';
 import {pictures,PictureError} from '../../plugins/qq/vision.mjs';
-import {daily,delay,context,outreach,browsing,canBrowse,looksSecret,sensitive,command,describe,restorable} from '../../core/memory/memory.mjs';
-const help=extras=>'我是 Astra，住在山顶天文台的银龙。照片、梗图和 GIF 都可以发给我。\n'+(extras?extras+'\n':'')+'想听声音就说「打个电话吧」，想让我看看就说「咱们视频一下」\n/通话 或 /视频通话  使用通话中心选好的声音，接听前也能切换\n/中文通话 或 /中文视频通话  直接准备中文声线\n在电脑「通话中心」里可直接拨号、选择声线、设置手机接听时是否开镜头\n/原版通话  这次关闭日语加速\n/语音回复 开 或 关  短消息用语音回复\n/语音回复 中文 或 日语  切换语音条语言，声线在电脑的「QQ」页选择\n/附带中文 开 或 关  语音后另发一条中文\n/声线  切换原生音色（Harema、Marin、Bailin 等），不限定回复语言\n/挂断  挂断或取消邀请\n/搜索 关键词  查公开资料\n/搜索引擎  查看或切换 Exa 和 OpenAI\n/出处  看刚才那条的来源\n/联网  查看搜索模式，支持 开、手动、关\n/人格  让我自我介绍\n/记忆 [页码]  查看长期记忆\n/回忆 主题  搜索相关记忆\n/记住 内容  固定一条偏好\n/忘记 编号  删除一条\n/上下文  查看原话、摘要和缓存用量\n/摘要  查看本机对话摘要\n/清空  清空近期上下文\n/清空记忆  删除全部记忆前确认\n/连发 开 或 /连发 关\n/连发 测试  试试三条消息\n/跟进 [页码]  查看待跟进的事\n/取消跟进 编号  取消一件\n/主动  查看主动聊天状态\n/主动 开 或 /主动 关\n/主动联网 开 或 /主动联网 关\n/状态  查看连接及用量';
+import {daily,delay,context,outreach,browsing,canBrowse,looksSecret,sensitive,restorable} from '../../core/memory/memory.mjs';
+import {createInbox,quotedMessage} from '../../plugins/qq/message.mjs';
+import {memoryActions} from '../../core/memory/actions.mjs';
+import {command,describe,help,showNotes} from '../../plugins/qq/commands.mjs';
 function pictureSummary(response){
   const scene=response?.scene;
   return typeof scene==='string'&&!sensitive(scene)?scene.slice(0,180):'';
@@ -41,7 +43,7 @@ export function createDialogue({owner,setOwner,send,discovery,scheduler,openRece
   }
   let lastLinks=[],handled=0,lastHits=0,online=false,serial=0,listening;
   let bubbles=0,searches=0,exaCalls=0,webCalls=0,typing=null,generation=0;
-  const seen=new Set();
+  const accept=createInbox();
   const pin=owner?'':String(randomInt(10000000,100000000));
   // Calls and the editor belong to the local profile. QQ is a separate
   // transport: a gateway reconnect must not invalidate an active call.
@@ -405,21 +407,23 @@ export function createDialogue({owner,setOwner,send,discovery,scheduler,openRece
     // Revoking a permission must work even while selection is in flight.
     if((profile.pending||outreachPlan.busy)&&!(explorer?.owns(name)&&value===false))return 'busy';
     const next={...profile.data};
-    const toggle=value===true?'开':value===false?'关':null;
+    const toggle=typeof value==='boolean';
     if(['qqVoice','qqVoiceResident','qqVoiceCaption','qqVoiceLanguage','qqTtsJa','qqTtsZh'].includes(name)){
       const result=updateVoice(name,value);
       if(result==='ok')state('preferences');
       return result;
     }
     if(toggle&&explorer?.owns(name))next[name]=value;
-    else if(name==='multiReply'&&toggle)multiCommand(next,'/连发 '+toggle);
-    else if(name==='proactive'&&toggle)command(next,'/主动 '+toggle,now());
-    else if(name==='browsePreference'&&toggle)command(next,'/主动联网 '+toggle,now());
-    else if(name==='webMode'&&['auto','manual','off'].includes(value)){
-      webPlan(next,'/联网 '+({auto:'开',manual:'手动',off:'关'})[value],false);
+    else if(name==='multiReply'&&toggle)next.multiReply=value;
+    else if((name==='proactive'||name==='browsePreference')&&toggle){
+      const actions=memoryActions(next,now());
+      if(name==='proactive')actions.setOutreach(value);
+      else actions.setBrowsing(value);
+    }else if(name==='webMode'&&['auto','manual','off'].includes(value)){
+      next.webMode=value;
     }else if(name==='searchEngine'&&['Exa','OpenAI'].includes(value)){
       if(!officialChat(companion)&&value==='OpenAI')return 'invalid';
-      webPlan(next,'/搜索引擎 '+value,false);
+      next.searchEngine=value.toLowerCase();
     }else if(name==='voiceChoice'&&(canUseVoice(value,...profiles)||findPersonal(profile.data,value))){
       next.voiceChoice=value;
     }else if(name==='autoRecord'&&recordingMode(value)===value){
@@ -676,10 +680,6 @@ export function createDialogue({owner,setOwner,send,discovery,scheduler,openRece
     if(!key)return null;
     return {text:item.text,key,links,item};
   }
-  function quotedMessage(msg){
-    // QQ puts the quoted message in msgElements on type 103.
-    return msg.msgType===103||msg.refMsgIdx||msg.messageReference||msg.message_reference;
-  }
   async function receive(msg,id,version,connection){
     if(outreachPlan.outbound)await outreachPlan.outbound;
     const note=msg.attachments?.length===1?(await import('../../plugins/qq/voice.mjs')).voiceAttachment(msg):null;
@@ -802,8 +802,8 @@ export function createDialogue({owner,setOwner,send,discovery,scheduler,openRece
       text==='/摘要'?showSummaries():
       text==='/连发 测试'||text==='/连发测试'?preview:
       text==='/帮助'||text==='/help'?(companion.legacy?help(explorer?.help):help(explorer?.help).replace(/^.*?。/,()=>introduction())):
-      text==='/状态'||text==='/status'?companion.name+' 在线 · '+chatLabel(companion)+'\n本次连接已调用 '+usage.calls+' 次，共 '+usage.tokens+' tokens。\n自然连发'+(multiEnabled(profile.data)?'已开':'已关')+' · 已回复 '+handled+' 轮，共 '+bubbles+' 条。\n'+webSummary(profile.data,searches)+'本次用 Exa 搜了 '+exaCalls+' 次。\n'+describeContext()+'\n记忆检索 · '+recall.mode+'，上次选中 '+lastHits+' 条。\n'+describe(profile.data,now()):
-      web.local??multiCommand(profile.data,text)??command(profile.data,text,now(),clear);
+      text==='/状态'||text==='/status'?companion.name+' 在线 · '+chatLabel(companion)+'\n本次连接已调用 '+usage.calls+' 次，共 '+usage.tokens+' tokens。\n自然连发'+(multiEnabled(profile.data)?'已开':'已关')+' · 已回复 '+handled+' 轮，共 '+bubbles+' 条。\n'+webSummary(profile.data,searches)+'本次用 Exa 搜了 '+exaCalls+' 次。\n'+describeContext()+'\n记忆检索 · '+recall.mode+'，上次选中 '+lastHits+' 条。\n'+describe(memoryActions(profile.data,now(),clear)):
+      web.local??multiCommand(profile.data,text)??command(memoryActions(profile.data,now(),clear),text);
     if(local===null&&text.startsWith('/回忆')){
       const query=text.slice(3).trim();
       if(!query)local='发 /回忆 加主题，例如 /回忆 旅行。';
@@ -937,15 +937,9 @@ export function createDialogue({owner,setOwner,send,discovery,scheduler,openRece
   }
   function handle(msg){
     if(qqState&&!online)return Promise.resolve();
-    const id=msg?.author?.id??msg?.senderId,target=msg?.replyTarget;
-    if(!id||msg.kind!=='c2c'||msg.author?.isBot||!msg.messageId||target?.scope!=='c2c'||
-       target.targetId!==id||target.msgId!==msg.messageId||(owner&&owner!==id)||
-       seen.has(msg.messageId))return Promise.resolve();
-    const control=priorityControl(msg);
-    if(!control&&profile.pending>=8)return Promise.resolve();
-    const connection=generation;
-    seen.add(msg.messageId);
-    if(seen.size>500)seen.delete(seen.values().next().value);
+    const entry=accept(msg,owner,profile.pending>=8,priorityControl);
+    if(!entry)return Promise.resolve();
+    const {id,control}=entry,connection=generation;
     const sendError=()=>{if(connection===generation)state('sendError');};
     // Keep the chat queue and its in-flight transcription intact. A hangup
     // also cancels older dial requests that have not reached handleCall yet.
@@ -955,7 +949,7 @@ export function createDialogue({owner,setOwner,send,discovery,scheduler,openRece
     }
     const version=++serial;
     typing?.abort();
-    return profile.enqueue(()=>receive(msg,id,version,connection)).catch(sendError);
+    return profile.enqueueMessage(()=>receive(msg,id,version,connection)).catch(sendError);
   }
   async function discover(id,ctx,live){
     if(!canBrowse(profile.data)||!live())return null;

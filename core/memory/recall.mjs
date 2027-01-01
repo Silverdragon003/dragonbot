@@ -216,16 +216,3 @@ export function createRecall({loadEncoder,dimensions=512,version='flat-q8-v1:'+d
   }
   return {search,searchTurns,sync,prune,warm,get mode(){return failed?'关键词':encoder?'本地向量 + 关键词':'待加载';}};
 }
-export function showNotes(notes){
-  return notes.map(n=>n.ref+'. '+(n.pinned?'★ ':'')+n.text).join('\n');
-}
-export function listNotes(data,page){
-  if(!data.notes.length)return '还没有长期记忆。可以发 /记住 一条偏好。';
-  const size=12,pages=Math.ceil(data.notes.length/size);
-  if(!Number.isInteger(page)||page<1||page>pages)return '共 '+pages+' 页，发 /记忆 页码 查看。';
-  const start=(page-1)*size;
-  const notes=data.notes.slice(start,start+size).map((n,i)=>content(n,start+i));
-  return '长期记忆 '+data.notes.length+' 条 · 第 '+page+'/'+pages+' 页（★ 手动）\n'+
-    showNotes(notes)+'\n'+(page<pages?'下一页 /记忆 '+(page+1)+'\n':'')+
-    '/回忆 主题 可搜索，/忘记 编号 可删除。';
-}

@@ -7,7 +7,12 @@ export function createUsage(id,onEvent){
     const n=reply?.tokens;
     const charged=Number.isSafeInteger(n)&&n>0?n:0;
     tokens+=charged;
-    onEvent?.(Object.freeze({type:'usage',id,runId,kind,tokens:charged}));
+    // An observer is not an acknowledgement. A broken metrics callback
+    // must not interrupt model output or cause a charged request to repeat.
+    if(onEvent)try{
+      const result=onEvent(Object.freeze({type:'usage',id,runId,kind,tokens:charged}));
+      if(result?.then)void Promise.resolve(result).catch(()=>{});
+    }catch{}
   }
   async function measure(runId,kind,request){
     start();

@@ -38,5 +38,10 @@ export function createTaskScope(enqueue){
     run.tail=task.catch(()=>{});
     return task;
   }
-  return {schedule,cancel};
+  // Wait only for tasks from this run. Cancellation detaches the next run.
+  async function drain(){
+    const current=run;
+    while(current.tasks.size)await current.tail;
+  }
+  return {schedule,cancel,drain};
 }

@@ -1,3 +1,5 @@
+import {searchWeb} from '../../plugins/search/service.mjs';
+import {commandLimit,createCommandReader,validStartup,workerVersion} from '../../sdk/worker.mjs';
 import {installCompanion,companion,contextPolicy,profileDir} from '../../providers/profile.mjs';
 import {configureProvider,forCall,request} from '../../providers/llm/provider.mjs';
 import {frameReader} from '../../providers/vision/frame.mjs';
@@ -27,7 +29,7 @@ import {styleMenu} from '../../providers/tts/voice-styles.mjs';
 import {callRanges,captionMenu} from '../../providers/realtime/call-options.mjs';
 import { createDialogue } from './dialogue.mjs';
 import { createExa } from '../../plugins/search/exa.mjs';
-import { answer,searchWeb,readExa,composeSearch,composeInvite,countInput,summarize,reviewCall,chatInstructions } from '../../providers/llm/model.mjs';
+import { answer,readExa,composeSearch,composeInvite,countInput,summarize,reviewCall,chatInstructions } from '../../providers/llm/model.mjs';
 import {createQQ} from '../../plugins/qq/plugin.mjs';
 import {createQQBinding} from '../../plugins/qq/binding.mjs';
 import {createVoiceReplies} from '../../plugins/qq/voice-reply.mjs';
@@ -39,7 +41,8 @@ import {dataRoot,managedRoot} from '../../platform/paths.mjs';
 
 // A private parent pipe, never a console or an HTTP event stream. Managed
 // workers speak v1. WPF keeps its original wire format.
-const emit=(type,extra={})=>process.stdout.write(JSON.stringify({type,...extra,...(managedRoot?{v:1}:{})})+'\n');
+const acceptCommand=createCommandReader();
+const emit=(type,extra={})=>process.stdout.write(JSON.stringify({type,...extra,...(managedRoot?{v:workerVersion}:{})})+'\n');
 let key=managedRoot?undefined:process.env.OPENAI_API_KEY;
 let offlineOnly=false,activity,inflight=0,openingOwner;
 delete process.env.OPENAI_API_KEY;
@@ -187,14 +190,14 @@ async function processLine(line){
   if(active){
     // The panel escapes Unicode on stdin. Allow one full exchange only on the
     // private memory channel; other controls keep their original bounds.
-    if(line.length>100000)return;
+    if(line.length>commandLimit)return;
     let item;
     try{item=JSON.parse(line);}catch{return;}
     const respond=result=>{
-      if(managedRoot&&Number.isSafeInteger(item?.request))emit('controlResult',{request:item.request,result});
+      if(managedRoot&&Number.isSafeInteger(item?.request)&&item.request>0)emit('controlResult',{request:item.request,result});
     };
     if(managedRoot){
-      if(item?.v!==1)return respond('protocol');
+      if(!acceptCommand(item))return respond('protocol');
       if(['activity','retire'].includes(item.type)){
         const reason=inflight>1?'working':activity?.()??'idle';
         if(item.type==='retire'&&reason==='idle'){
@@ -302,15 +305,11 @@ async function processLine(line){
     return;
   }
   active=true;
+  if(managedRoot&&line.length>commandLimit)return emit('invalidProfile');
   const config=JSON.parse(line);
+  if(managedRoot&&!validStartup(config))return emit('invalidProfile');
   const {login}=config;
-  if(managedRoot){
-    if(config.v!==1)return emit('invalidProfile');
-    offlineOnly=config.offlineOnly===true;
-    if(offlineOnly&&(config.scan||config.scanOnly||config.testOnce||config.liveOnce||
-       login&&login.paused!==true||login?.appSecret||config.openaiKey||config.deepseekKey||config.customKey||config.speechSession))
-      return emit('invalidProfile');
-  }
+  if(managedRoot)offlineOnly=config.offlineOnly===true;
   qqDisabled=config.plugins?.qq===false;
   if(qqDisabled&&(config.scan||config.scanOnly))return emit('badScan');
   // A disposable QR helper never opens a vault or starts a QQ gateway.

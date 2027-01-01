@@ -1,5 +1,5 @@
 import {createRecall as createIndex} from '../../core/memory/recall.mjs';
-export {listNotes,showNotes,turnTerms} from '../../core/memory/recall.mjs';
+export {turnTerms} from '../../core/memory/recall.mjs';
 
 // Preserve the model, query variants and stored vectors of existing vaults.
 // Only the host can load the optional on-device inference runtime.

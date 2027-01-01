@@ -1,3 +1,4 @@
+import {untilAborted} from '../scheduler/cancel.mjs';
 import {deliverOnce} from '../events/delivery.mjs';
 import {daily,delay,eligible,context,outreach,canBrowse,inWindow,sensitive} from '../memory/memory.mjs';
 import {dueFollowUp,pruneFollowUps,removeFollowUp} from '../memory/follow-ups.mjs';
@@ -18,7 +19,7 @@ export function createOutreach(profile,{
     let reserved=false,rejected=false,code=0;
     const current=()=>channel.available()&&channel.connection()===connection;
     const result=await deliverOnce({
-      signal:share?.item?.signal,
+      signal:share?.item?.signal?AbortSignal.any([profile.signal,share.item.signal]):profile.signal,
       allowed:()=>reserved?current()&&profile.data.enabled&&profile.data.lastResult==='pending':
         live()&&(!share?.item||share.item.live()),
       reserve:id=>{
@@ -27,7 +28,7 @@ export function createOutreach(profile,{
         if(!test)profile.data.pushed++;
         return reserved=save();
       },
-      dispatch:valid=>channel.send(text,valid),
+      dispatch:(valid,signal,id)=>channel.send(text,valid,signal,id),
       classify:error=>{
         rejected=!!share&&rejectedLink(error);
         code=Number(error?.code)||Number(error?.status)||0;
@@ -56,14 +57,14 @@ export function createOutreach(profile,{
   }
   async function tick({test=false}={}){
     if(busy||profile.pending||!channel.available()||calling())return;
-    const start=now(),version=channel.sequence();
+    const start=now(),version=channel.sequence(),lifetime=profile.signal;
     if(pruneFollowUps(profile.data,start)||profile.data.day!==new Date(start).toDateString()){
       daily(profile.data,start);
       if(!save())return;
       state('online');
     }
     if(!profile.data.enabled||profile.data.waiting||(!test&&!eligible(profile.data,start)))return;
-    const current=()=>channel.available()&&channel.sequence()===version&&!profile.pending&&!profile.fault&&!calling();
+    const current=()=>!lifetime.aborted&&channel.available()&&channel.sequence()===version&&!profile.pending&&!profile.fault&&!calling();
     const live=()=>{
       const ms=now();
       return current()&&profile.data.enabled&&!profile.data.waiting&&ms>=start&&ms-start<=120000&&
@@ -81,7 +82,11 @@ export function createOutreach(profile,{
         ctx.browseTopics=topics.select({checks,browseHistory:[...browseHistory]},
           profile.session.slice(-10).map(({user})=>({user})),start);
       }
-      if(profile.data.notes.length)ctx.notes=await recall.search(profile.data,'',{turns:profile.session,mode:ctx.mode,topic:ctx.topic});
+      if(profile.data.notes.length){
+        try{
+          ctx.notes=await untilAborted(lifetime,()=>recall.search(profile.data,'',{turns:profile.session,mode:ctx.mode,topic:ctx.topic}));
+        }catch(error){if(lifetime.aborted)return;throw error;}
+      }
       if(!live())return current()&&state('online');
       onRecall(ctx.notes.length);
       let result,share;
@@ -94,7 +99,7 @@ export function createOutreach(profile,{
         }
         if(!share){
           if(chance)delete ctx.browseTopics;
-          result=await profile.converse('',ctx,live);
+          result=await untilAborted(lifetime,()=>profile.converse('',ctx,live));
         }
         if(choice&&live()){
           // Rotate after a considered decision, even if she chose silence or

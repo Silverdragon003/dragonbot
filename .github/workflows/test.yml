@@ -72,12 +72,19 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           npm ci --prefix apps/web --ignore-scripts --no-audit --no-fund
           npm run check --prefix apps/web
+          npm run check:core
+          npm run check:plugins
+          npm run check:layers
+          npm run check:sdk
           node apps/web/build.mjs
       - name: Run host, platform and desktop tests
         if: runner.os != 'Windows'
-        run: node --test --test-concurrency=1 "tests/server/*.test.mjs" "tests/desktop/*.test.mjs" "tests/platform/*.test.mjs"
+        run: node --test --test-concurrency=1 "tests/core/*.test.mjs" "tests/server/*.test.mjs" "tests/desktop/*.test.mjs" "tests/platform/*.test.mjs"
       - name: Run the extracted backend with a disposable account
         run: |
+          node scripts/preview-package.mjs core dist/library --extract
+          node dist/library/DragonBot-*-core/scripts/check-core.mjs
+          node dist/library/DragonBot-*-core/sdk/example.mjs
           node scripts/preview-package.mjs server dist/backend --extract
           node scripts/preview-package.mjs desktop dist/client --extract
           cd dist/backend/DragonBot-*-server

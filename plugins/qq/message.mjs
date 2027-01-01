@@ -13,13 +13,20 @@ function attachment(item){
   if(typeof item?.size==='number'||typeof item?.size==='string')value.size=item.size;
   return Object.freeze(value);
 }
-export function privateMessage(input,owner){
+function privateAuthor(input,owner){
   const id=input?.author?.id??input?.senderId,target=input?.replyTarget;
   if(!validOwner(id)||owner&&owner!==id||input.senderId!=null&&input.senderId!==id||
      input.kind!=='c2c'||input.author?.isBot||input.senderIsBot||
      !validMessage(input.messageId)||target?.scope!=='c2c'||target.targetId!==id||target.msgId!==input.messageId||
      input.attachments!=null&&!Array.isArray(input.attachments))return;
-  const quoted=!!(input.msgType===103||input.refMsgIdx||input.messageReference||input.message_reference);
+  return id;
+}
+export const quotedMessage=msg=>!!(msg.msgType===103||msg.refMsgIdx||msg.messageReference||msg.message_reference);
+
+export function privateMessage(input,owner){
+  const id=privateAuthor(input,owner);
+  if(!id)return;
+  const quoted=quotedMessage(input);
   const content=typeof input.content==='string'?input.content:'';
   // Both PIN paths accept a typed private message only. No commands from a
   // voice transcript or another person's quoted message during first pairing.
@@ -28,6 +35,22 @@ export function privateMessage(input,owner){
     replyTarget:Object.freeze({scope:'c2c',targetId:id,msgId:input.messageId}),
     attachments:Object.freeze((input.attachments??[]).map(attachment)),
     ...(quoted?{messageReference:true}:{})});
+}
+
+// The gateway owns the original (capability-bearing) reply target. Keep its
+// identity across the queue and only consume an ID when there is capacity.
+export function createInbox(){
+  const seen=new Set();
+  return function accept(msg,owner,busy,priority){
+    const id=privateAuthor(msg,owner);
+    if(!id||seen.has(msg.messageId))return;
+    if(!owner&&(quotedMessage(msg)||msg.attachments?.length))return;
+    const control=priority(msg);
+    if(!control&&busy)return;
+    seen.add(msg.messageId);
+    if(seen.size>500)seen.delete(seen.values().next().value);
+    return {id,control};
+  };
 }
 
 // The same incoming message anchors all parts. Never turn a failed reply

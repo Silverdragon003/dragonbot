@@ -1,8 +1,7 @@
 import {randomInt} from 'node:crypto';
 import {looksSecret,sensitive,compact,valid} from './guards.mjs';
-import {clearFollowUps,dueFollowUp,followCommand,learnFollowUps,pruneFollowUps} from './follow-ups.mjs';
+import {dueFollowUp,learnFollowUps,pruneFollowUps} from './follow-ups.mjs';
 export {looksSecret,sensitive};
-import {listNotes} from './recall.mjs';
 const day=ms=>new Date(ms).toDateString();
 export const outreach=Object.freeze({start:9,end:23,limit:6,checks:12,lookups:3,gapMinutes:90});
 const nextCheck=ms=>ms+randomInt(45,76)*60000;
@@ -56,7 +55,7 @@ function hobbyNote(input){
 }
 export const noteKey=s=>compact(s).normalize('NFKC').replace(/[。.!]+$/u,'')
   .replace(/^(?:用户|我)(?=(?:最近|平时|一直|很|最|特别|喜欢|不喜欢|这阵子|这段时间))/u,'');
-export function learn(data,input,result,ms,selected=[],channel='qq'){
+export function learn(data,input,result,ms,selected=[],channel='chat'){
   const source=compact(input);
   if(channel!=='call'&&(declineStorage.test(source)||noNote.test(source)))return 0;
   if(retracted.test(source)||sensitive(input))return 0;
@@ -82,59 +81,6 @@ export function learn(data,input,result,ms,selected=[],channel='qq'){
   learnFollowUps(data,source,result.followUps,ms);
   return added.length;
 }
-export function describe(data,ms){
-  daily(data,ms);
-  pruneFollowUps(data,ms);
-  const web=data.browseEnabled===false?'已关闭':!data.enabled?'随主动聊天暂停':!browsing(data)?'随联网模式暂停':'已开启';
-  return '主动聊天'+(data.enabled?'已开启':'已关闭')+' · 本机 09:00–23:00\n今日已主动发 '+data.pushed+'/'+outreach.limit+' 次，至少间隔 '+outreach.gapMinutes+' 分钟。'+
-    '\n主动联网'+web+'，今日已逛 '+(data.browsed??0)+'/'+outreach.lookups+' 次。发 /主动联网 关 可单独暂停。'+
-    (data.followUps.length?'\n待跟进 '+data.followUps.length+' 件，发 /跟进 查看。':'')+
-    (data.enabled&&data.waiting?'\n等你回一句再继续。':'')+
-    (data.lastResult==='linkRejected'&&data.browseEnabled===false?'\n上次网址被 QQ 拒收，已暂停主动联网。普通聊天照常。':'')+
-    (data.lastResult==='failed'?'\n上次主动发送未获确认，已暂停。请检查 QQ 权限后发 /主动 开。':'');
-}
-export function command(data,text,ms,clear){
-  const follow=followCommand(data,text,ms);
-  if(follow!==null)return follow;
-  if(text==='/主动')return describe(data,ms);
-  const toggle=/^\/主动\s*联网\s*(开|关|状态)?$/.exec(text);
-  if(toggle){
-    if(toggle[1]==='开'||toggle[1]==='关')data.browseEnabled=toggle[1]==='开';
-    return describe(data,ms);
-  }
-  if(/^\/主动\s*[开关]$/.test(text)){
-    data.enabled=text.endsWith('开');
-    if(!data.enabled)clearFollowUps(data);
-    if(data.lastResult==='failed'&&data.enabled)data.lastResult='';
-    return describe(data,ms);
-  }
-  const page=text.match(/^\/记忆(?:\s*(\d+))?$/);
-  if(page)return listNotes(data,Number(page[1]??1));
-  if(text.startsWith('/记住')){
-    const value=compact(text.slice(3));
-    if(!valid(value))return '请用 /记住 加一条 2–80 字的偏好，避开敏感信息。';
-    const match=data.notes.find(n=>n.text===value);
-    if(match)match.pinned=true;
-    else data.notes.push({text:value,pinned:true});
-    return '记住啦。重启后也还在，发 /记忆 可以查看。';
-  }
-  if(text.startsWith('/忘记')){
-    const arg=text.slice(3).trim();
-    if(!/^[1-9]\d*$/.test(arg)||!data.notes[Number(arg)-1])return '先发 /记忆 查看编号，再发 /忘记 编号。';
-    data.notes.splice(Number(arg)-1,1);
-    clear();
-    return '已删除这条记忆，同时清空近期上下文和待跟进的话题。';
-  }
-  if(/^\/清空记忆\s*确认$/.test(text)){
-    data.notes=[];clear();return '已清除全部长期记忆、近期上下文、对话摘要和待跟进的话题。';
-  }
-  if(text.startsWith('/清空记忆'))return '要删除全部长期记忆和近期上下文，请发 /清空记忆 确认。';
-  if(text==='/清空'||text==='/reset'){
-    clear();return '已清空近期上下文、对话摘要和待跟进的话题。长期记忆保留。';
-  }
-  return null;
-}
-
 // Keep complete, eligible exchanges until a successful token-based summary.
 // The same finalised turns are checked repeatedly during atomic vault writes.
 const approved=new WeakMap();
