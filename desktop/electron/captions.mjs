@@ -6,6 +6,7 @@ const defaults = {
 };
 const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
 const fraction = n => Number.isFinite(n) && n >= 0 && n <= 1;
+const windowsDevice = name => typeof name === 'string' && /^\\\\\.\\DISPLAY\d+$/i.test(name);
 function normalize(input) {
   const result = { ...defaults };
   for (const [name, min, max] of [
@@ -33,7 +34,7 @@ function anchor(delta, travel, previous) {
 export function createCaptions({ electron, owner, options = {}, save, hidden = false }) {
   const { screen, Menu } = electron;
   let config = normalize(options), visible = true, locked = false, closed = false;
-  let panel, ready = false, latest = '', generation = 0, layout, timer, drag, popup;
+  let panel, ready = false, latest = '', generation = 0, layout, timer, drag, popup, legacyDisplay;
   const win = () => panel?.win;
   const areaEvents = ['display-added', 'display-removed', 'display-metrics-changed'];
 
@@ -98,14 +99,23 @@ export function createCaptions({ electron, owner, options = {}, save, hidden = f
     if (closed || !latest || drag || !visible || owner.isDestroyed()) return;
     if (!panel) open();
     if (!ready) return;
-    const saved = screen.getAllDisplays().find(d => String(d.id) === config.captionScreen);
+    const all = screen.getAllDisplays(), name = config.captionScreen;
+    // WPF stored a GDI DeviceName. Electron often exposes only a friendly
+    // label, so never assume DISPLAY1 means display.id 1 or the first screen.
+    // Use the pet's screen once when unresolved, retaining the relative anchor.
+    const legacy = windowsDevice(name);
+    const saved = legacy
+      ? all.find(d => d.label?.toUpperCase() === name.toUpperCase()) ??
+        all.find(d => legacyDisplay?.name === name && d.id === legacyDisplay.id)
+      : all.find(d => String(d.id) === name);
     const display = saved ?? screen.getDisplayMatching(owner.getBounds());
+    legacyDisplay = legacy ? { name, id: display.id } : undefined;
     const { workArea: area } = display;
     const size = config.captionSize, line = Math.ceil(1.45 * size);
     const lines = Math.min(config.captionLines, Math.max(1, Math.floor((area.height - 16) / line)));
     const maxWidth = Math.min(area.width, config.captionWidth ?? 32 * size + 40);
     layout = { area, maxWidth, maxHeight: Math.min(area.height, lines * line + 16),
-      x: saved ? config.captionX : 0.5, y: saved ? config.captionY : 0.88 };
+      x: saved || legacy ? config.captionX : 0.5, y: saved || legacy ? config.captionY : 0.88 };
     panel.send({ type: 'measure', generation: ++generation,
       text: latest.split(/\r?\n/).slice(-lines).join('\n'), size, line, maxWidth, lines,
       fixed: config.captionWidth !== null, shade: config.captionShade });
@@ -156,7 +166,9 @@ export function createCaptions({ electron, owner, options = {}, save, hidden = f
     const travel = area.width - next.width;
     const captionX = resize && travel > 0 ? clamp((next.x - area.x) / travel, 0, 1) :
       anchor(next.x - area.x, travel, config.captionX);
-    saveOptions({ captionScreen: String(display.id), captionX,
+    const captionScreen = legacyDisplay?.id === display.id ? legacyDisplay.name :
+      windowsDevice(display.label) ? display.label : String(display.id);
+    saveOptions({ captionScreen, captionX,
       captionY: anchor(next.y - area.y, area.height - next.height, config.captionY),
       ...(resize && next.width >= 84 ? { captionWidth: next.width } : {}) });
   }

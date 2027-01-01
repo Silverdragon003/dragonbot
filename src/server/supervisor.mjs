@@ -11,17 +11,20 @@ const scalar=x=>['number','boolean'].includes(typeof x)||typeof x==='string'&&x.
 const fields=(packet,list)=>Object.fromEntries([...list].filter(k=>scalar(packet[k])).map(k=>[k,packet[k]]));
 const permitted=new Set(['memory','preference','call','qqConnection','bili','phoneTunnel','nativeVoice','audition','avatarStudio','import','export']);
 function needKey(config){
-  const p=config.profile;
-  const sources=[p.chatSource??'api',p.callSource??'api',p.auxSource??p.chatSource??'api'];
-  return sources.includes('deepseek')&&!config.deepseekKey||
-    sources.includes('api')&&!config.openaiKey;
+  const {chatSource:chat='api',callSource:call='api',auxSource:aux=call==='api'?chat:call}=config.profile;
+  const sources=[chat,call,aux];
+  if(sources.includes('deepseek')&&!config.deepseekKey)return true;
+  // WPF allows QQ-only profiles to keep the default OpenAI call route.
+  // With no OpenAI key the bridge omits voiceFactory and reports callAvailable=false.
+  if(call==='api'&&chat!=='api')return false;
+  return sources.includes('api')&&!config.openaiKey;
 }
 export function createSupervisor({profiles,root,localRoot,env,offline=false,plugins,
   bridge=launchBridge,speech=launchSpeech,onChange=()=>{},voiceSync,backoff=[500,1500,5000,15000],stableMs=90000}){
   const options={root,localRoot,env};
   const slots=new Map();
   const session=randomBytes(32).toString('hex');
-  let shutting=false,audio,voiceRevision;
+  let shutting=false,forcedClose,audio,audioClosing,voiceRevision;
   function member(id){
     if(!slots.has(id)){
       profiles.get(id);
@@ -94,7 +97,10 @@ export function createSupervisor({profiles,root,localRoot,env,offline=false,plug
       return;
     }
     s.phase='retry';
-    s.timer=setTimeout(()=>{s.timer=null;void start(s.id,false).catch(()=>{});},backoff[s.attempts++]);
+    s.timer=setTimeout(()=>{
+      s.timer=null;
+      if(!shutting&&s.desired)void start(s.id,false).catch(()=>{});
+    },backoff[s.attempts++]);
     notify(s);
   }
   function start(id,manual=true){
@@ -156,26 +162,37 @@ export function createSupervisor({profiles,root,localRoot,env,offline=false,plug
   }
   async function stop(id,{force=false,wait=0}={}){
     const s=member(id);
-    if(s.retiring)return s.retiring;
-    const retire=async()=>{
-      const worker=s.worker,until=Date.now()+wait;
-      if(worker&&!force){
-        await s.starting;
-        while(worker===s.worker){
-          const {result}=await worker.request({type:'retire'});
-          if(result==='idle')break;
-          if(Date.now()>=until)throw fault(result==='calling'?'calling':'busy');
-          await delay(150);
-        }
+    if(s.retiring){
+      if(force)s.retiring.escalate();
+      return s.retiring.done;
+    }
+    const worker=s.worker,until=Date.now()+wait,urgent=Promise.withResolvers();
+    // Losing ownership supersedes an ordinary retire, even if the worker
+    // is still starting, has vetoed the stop or isn't answering its probe.
+    const op=s.retiring={escalate(){force=true;urgent.resolve();}};
+    async function consent(){
+      await s.starting;
+      while(!force&&worker===s.worker){
+        const {result}=await worker.request({type:'retire'});
+        if(force||result==='idle')return;
+        if(Date.now()>=until)throw fault(result==='calling'?'calling':'busy');
+        await delay(150);
       }
-      s.desired=false;clearTimeout(s.timer);s.timer=null;
-      if(worker)await worker.end();
-      s.phase='stopped';s.issue=undefined;
-      notify(s);
-      return status(id);
-    };
-    const done=retire().finally(()=>{if(s.retiring===done)s.retiring=null;});
-    return s.retiring=done;
+    }
+    async function retire(){
+      try{
+        if(worker&&!force){
+          try{await Promise.race([consent(),urgent.promise]);}
+          catch(error){if(!force)throw error;}
+        }
+        s.desired=false;clearTimeout(s.timer);s.timer=null;
+        if(worker)await worker.end();
+        s.phase='stopped';s.issue=undefined;
+        notify(s);
+        return status(id);
+      }finally{if(s.retiring===op)s.retiring=null;}
+    }
+    return op.done=retire();
   }
   async function command(id,message,{timeout}={}){
     const s=member(id);
@@ -192,18 +209,43 @@ export function createSupervisor({profiles,root,localRoot,env,offline=false,plug
       try{return await start(id);}catch{return status(id);}
     }));
   }
-  async function close({force=false,wait=0}={}){
+  function close(options={}){
+    if(forcedClose)return forcedClose;
+    if(options.force)return forcedClose=drain(options);
+    return drain(options);
+  }
+  async function drain({force=false,wait=0}={}){
+    const until=Date.now()+wait;
     if(!force){
-      for(const id of slots.keys()){
-        const reason=await activity(id);
-        if(reason!=='idle'&&!wait)throw fault(reason==='calling'?'calling':'busy');
+      // A grace period belongs to the whole host. Never retire an idle
+      // partner while another is still talking or committing a change.
+      for(;;){
+        const reasons=await Promise.all([...slots.keys()].map(activity));
+        if(forcedClose)return forcedClose;
+        if(reasons.every(r=>r==='idle'))break;
+        if(Date.now()>=until)throw fault(reasons.includes('calling')?'calling':'busy');
+        await delay(Math.min(150,until-Date.now()));
       }
     }
     shutting=true;
+    const pending=[...slots.values()].filter(s=>s.desired).map(s=>s.id);
     try{
-      await Promise.all([...slots.keys()].map(id=>stop(id,{force,wait})));
-      if(audio)await audio.end();
-    }catch(error){shutting=false;throw error;}
+      const results=await Promise.allSettled([...slots.keys()].map(id=>stop(id,{force,wait:Math.max(0,until-Date.now())})));
+      if(!force&&forcedClose)return forcedClose;
+      const failed=results.find(r=>r.status==='rejected');
+      if(failed)throw failed.reason;
+      if(audio)await (audioClosing??=audio.end());
+    }catch(error){
+      if(force)throw error;
+      if(forcedClose)return forcedClose;
+      shutting=false;
+      // A QQ event can still arrive between the checks above and the
+      // worker's atomic retire. Restore only previously running peers.
+      await Promise.allSettled(pending.map(async id=>{
+        if(!member(id).worker)await start(id,false);
+      }));
+      throw error;
+    }
   }
   return {startAll,start,stop,command,status,activity,close,menus:id=>structuredClone(member(id).menus),
     list:()=>profiles.list().map(p=>status(p.id))};

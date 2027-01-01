@@ -29,7 +29,7 @@ function pictureSummary(response){
   const scene=response?.scene;
   return typeof scene==='string'&&!sensitive(scene)?scene.slice(0,180):'';
 }
-export function createDialogue({owner,setOwner,send,discovery,scheduler,openReceipts,voiceFactory,allowDeepCalls=false,voiceReplies,rvc,canConvert,captionModels=captionMenu(companion),ttsVoices=[],voiceChanges,silverVoice=null,frostVoice=null,sugarVoice=null,ask,count,summarize,reviewCall,judge,contextPolicy,search,exa,readExa,composeSearch,composeInvite,publishSources=()=>{},report,openStorage,readImages,readVoice,recall=createRecall(),now=Date.now,pause=typingPause,onNativeMenu}){
+export function createDialogue({owner,setOwner,send,discovery,scheduler,openReceipts,voiceFactory,allowDeepCalls=false,voiceReplies,rvc,canConvert,captionModels=captionMenu(companion),ttsVoices=[],voiceChanges,silverVoice=null,frostVoice=null,sugarVoice=null,ask,count,summarize,reviewCall,judge,contextPolicy,search,exa,readExa,composeSearch,composeInvite,publishSources=()=>{},report,openStorage,readImages,readVoice,recall=createRecall(),now=Date.now,pause=typingPause,onNativeMenu,rehearsal=false}){
   const profiles=[silverVoice,frostVoice,sugarVoice];
   const translators=new Map(captionModels.filter(c=>c.translator).map(c=>[c.id,c.translator]));
   // Resolve old auto preferences without saving a permanent pin to this service.
@@ -560,7 +560,7 @@ export function createDialogue({owner,setOwner,send,discovery,scheduler,openRece
   function editMemory(req){
     if(!canCall()||!storage)return {result:'offline'};
     return editor(data,req,profileGeneration,change=>{
-      if(pending||busy)return 'busy';
+      if(pending||busy||voice?.settling)return 'busy';
       if(data.pendingCalls?.length)return 'review';
       if(['connecting','active'].includes(voice?.phase))return 'calling';
       const next={...data,...change};
@@ -642,7 +642,9 @@ export function createDialogue({owner,setOwner,send,discovery,scheduler,openRece
       loaded.digest=readDigest(loaded.digest,contextPolicy);
       loaded.callSummary=readCallSummary(loaded.callSummary);
       if(!Array.isArray(loaded.pendingCalls))loaded.pendingCalls=[];
-      restoreFollowUps(loaded,now());
+      // Rehearsal compares the entire saved record, including elapsed
+      // reminders. Normal starts still expire them before any outreach.
+      if(!rehearsal)restoreFollowUps(loaded,now());
       data=loaded;
       // A compatible model does not implicitly turn on an external search
       // service. Remember the previous mode when switching providers.
@@ -1305,7 +1307,7 @@ export function createDialogue({owner,setOwner,send,discovery,scheduler,openRece
   }
   function activity(){
     if(voice?.busy)return 'calling';
-    if(pending||busy||outbound)return 'working';
+    if(pending||busy||outbound||voice?.settling)return 'working';
     if(reviewCall&&data?.pendingCalls?.length)return 'review';
     return 'idle';
   }

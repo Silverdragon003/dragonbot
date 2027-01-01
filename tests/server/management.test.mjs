@@ -207,7 +207,7 @@ test('several in-call saves survive a duplicate start and the retire race, then 
     const saved=await send('PATCH',url,desktop,{name},rows.get(main).revision);
     assert.equal(saved.data.state.apply,'pending');
   }
-  await complete(await command('start'));
+  assert.equal((await complete(await command('start'))).error,'busy');
   assert.equal((await send('GET')).data.state.apply,'pending');
   assert.deepEqual(logs,[]);
   const stop=host.service.stop;
@@ -222,6 +222,37 @@ test('several in-call saves survive a duplicate start and the retire race, then 
   assert.equal((await send('GET')).data.state.apply,'');
   assert.deepEqual(logs,[['stop',main],['start',main,'最后一次']]);
   assert.equal(slots.get(peer).run,other);
+});
+
+test('manual start retries a failed apply when the worker is stopped and clears the error only on success',async t=>{
+  const {host,send,command,complete,logs,rows}=fixture(t);
+  const start=host.service.start;
+  let attempts=0;
+  host.service.start=async id=>{
+    if(++attempts<=2)throw fault('workerExit');
+    return start(id);
+  };
+  const saved=await send('PATCH',url,desktop,{name:'新配置'},rows.get(main).revision);
+  assert.equal(saved.data.state.apply,'error');
+  assert.equal(saved.data.state.running,false);
+  assert.equal((await complete(await command('start'))).error,'workerExit');
+  assert.equal((await send('GET')).data.state.apply,'error');
+  assert.equal((await complete(await command('start'))).status,'done');
+  const current=(await send('GET')).data.state;
+  assert.equal(current.apply,'');
+  assert.equal(current.running,true);
+  assert.deepEqual(logs,[['stop',main],['start',main,'新配置']]);
+});
+
+test('manual start cannot clear an apply error while the old worker still runs',async t=>{
+  const {host,send,command,complete,logs,rows}=fixture(t);
+  host.service.stop=async()=>{throw fault('timeout');};
+  const saved=await send('PATCH',url,desktop,{name:'尚未应用'},rows.get(main).revision);
+  assert.equal(saved.data.state.apply,'error');
+  assert.equal(saved.data.state.running,true);
+  assert.equal((await complete(await command('start'))).error,'busy');
+  assert.equal((await send('GET')).data.state.apply,'error');
+  assert.deepEqual(logs,[]);
 });
 
 test('manual stop is sticky, explicit enabling starts the worker, and restarts defer while pairing',async t=>{

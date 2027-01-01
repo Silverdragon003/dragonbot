@@ -139,6 +139,17 @@ export function createCalls({key,subscription=false,readContext,callDefaults=()=
   if(localAsr&&!subscription&&(!['api','deepseek','custom'].includes(localService)||typeof describe!=='function'))
     throw Error('Local ASR requires a configured speech and vision route');
   let current=null,lastAttempt=-Infinity;
+  // Provider shutdown is asynchronous (Live waits up to 8.5s for
+  // session.closed). Track its final handoff independently of the listener
+  // so a new invitation never has to wait for the previous transcript.
+  const settling=new Set();
+  function finishReceipt(receipt){
+    if(receipt.closed)return false;
+    receipt.closed=true;
+    clearTimeout(receipt.timer);
+    settling.delete(receipt);
+    return true;
+  }
   const active=c=>c===current&&!c.abort.signal.aborted;
   function suggestedRecording(){
     try{return recordingMode(recordingDefault());}catch{return 'off';}
@@ -205,9 +216,18 @@ export function createCalls({key,subscription=false,readContext,callDefaults=()=
       phase==='ready'?c.deadline:undefined);
   }
   function stop(reason='ended',discard=false){
+    if(discard)for(const receipt of settling)finishReceipt(receipt);
     const c=current;
     if(!c)return false;
     c.discard=discard;
+    const receipt=c.receipt;
+    if(!discard&&c.lastBeat&&receipt?.remember&&!receipt.closed){
+      settling.add(receipt);
+      // A broken adapter must neither block retirement forever nor commit
+      // a late transcript after the host has already been told it is idle.
+      receipt.timer=setTimeout(()=>finishReceipt(receipt),10000);
+      receipt.timer.unref?.();
+    }
     status(c,reason);
     current=null;
     clearInterval(c.timer);
@@ -343,6 +363,7 @@ export function createCalls({key,subscription=false,readContext,callDefaults=()=
     const data=await read(req,path==='/api/session'?64000:path==='/api/frame'?(relay?sightPacketChars+1024:221500):
       path==='/api/listen'?4*Math.ceil((maxPcm+16)/3)+600:750);
     if(!data||expired(c))return end(res,400);
+    if(c.detached&&path!=='/api/end'&&!(path==='/api/action'&&data.action==='played'))return end(res,403);
     if(subControl){
       if(!active(c)||!equal(c.control,data.control)||!['connecting','active'].includes(c.phase))return end(res,403);
       if(path==='/api/view'&&data.screen===true&&!c.desktop)return end(res,403);
@@ -360,7 +381,7 @@ export function createCalls({key,subscription=false,readContext,callDefaults=()=
       if(!equal(c.control,data.control)||!feed||!c.box||!c.socket)return end(res,403);
       if(path==='/api/action'){
         if(data.action==='camera'&&(localAsr||data.screen===true&&!c.desktop))return end(res,403);
-        return end(res,200,{accepted:c.hybrid.control(data)});
+        return end(res,200,{accepted:c.hybrid.control(data,c.detached===true)});
       }
       if(path==='/api/frame')return end(res,200,{accepted:await c.hybrid.image(data,c.box)});
       if(!Number.isSafeInteger(data.after)||data.after<0)return end(res,400);
@@ -378,6 +399,10 @@ export function createCalls({key,subscription=false,readContext,callDefaults=()=
     if(path==='/api/end'||path==='/api/ping'){
       if(!equal(c.control,data.control))return end(res,403);
       if(path==='/api/end'){
+        // Settle before invalidating the grant. A normal POST may already
+        // have won; only the started, complete, still-current ID can match.
+        if(c.phase==='active'&&c.hybrid&&typeof data.played==='string'&&data.played.length<=64)
+          c.hybrid.control({action:'played',id:data.played},true);
         end(res,200);
         c.control='';
         return setTimeout(()=>{if(active(c))stop();},120).unref();
@@ -400,7 +425,12 @@ export function createCalls({key,subscription=false,readContext,callDefaults=()=
       pulse.unref();
       res.once('close',()=>{
         clearInterval(pulse);
-        if(active(c))stop();
+        if(!active(c))return;
+        if(!c.hybrid||c.phase!=='active'||!c.control)return stop();
+        // Closing a tab can tear down this watch before its pagehide beacon
+        // reaches loopback. Accept only final receipts or end in this gap.
+        c.detached=true;
+        setTimeout(()=>{if(active(c))stop();},300).unref();
       });
       return;
     }
@@ -508,7 +538,9 @@ export function createCalls({key,subscription=false,readContext,callDefaults=()=
             ...(localAsr?{sight,modelStreaming:c.modelStreaming,settleMs:40,faces:c.faces,fullContext:true,resetThread:subscriptionPhone?.reset}:{}),
             duration:c.duration,topics:c.topics,topicContext:context});
       }
+      const receipt=c.receipt={remember};
       const onClosed=({graceful,turns})=>{
+        if(!finishReceipt(receipt))return;
         if(active(c))stop(graceful?'ended':'failed');
         if(!c.discard&&c.lastBeat&&remember&&graceful&&turns?.length)onCommit(turns,context);
       };
@@ -665,6 +697,7 @@ export function createCalls({key,subscription=false,readContext,callDefaults=()=
     }
   }
   return {invite,stop,refreshInvitation,
+    get settling(){return settling.size>0;},
     // The QQ delivery can follow this invitation's lifetime without holding
     // a second copy of the one-time link in its own cache.
     get inviteSignal(){return current?.abort.signal;},

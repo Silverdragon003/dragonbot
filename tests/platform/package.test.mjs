@@ -1,0 +1,66 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {createHash} from 'node:crypto';
+import {readFileSync} from 'node:fs';
+import {join,posix} from 'node:path';
+import {projectRoot} from '../../src/paths.mjs';
+import {checkArchive,payload} from '../../scripts/preview-package.mjs';
+import {zipSync} from 'fflate';
+import {checkPath} from '../../scripts/source.mjs';
+
+const read=file=>readFileSync(join(projectRoot,file));
+const source=new Map(JSON.parse(read('scripts/source-files.json')).map(path=>[path,read(path)]));
+const assets=new Map(['index.html','app.js','app.css','icon.ico'].map(name=>[name,Buffer.from('fresh '+name)]));
+for(const path of ['local/prompts/private.md','credentials.json','.env','user-data/notes','web/manage/dist/app.js','desktop/panel.ps1'])
+  source.set(path,Buffer.from('unreviewed'));
+for(const kind of ['server','desktop','container'])test('allowlisted '+kind+' preview has independent startup, manifest and web payload',()=>{
+  const files=payload(kind,source,assets);
+  const info=JSON.parse(files.get('preview.json'));
+  assert.equal(info.kind,kind);
+  assert.equal(info.protocol,1);
+  assert.equal(Object.keys(info.files).length,files.size-1);
+  for(const [name,digest] of Object.entries(info.files)){
+    assert(!/^(?:\.|tests\/|local\/|node_modules\/)|(?:^|\/)(?:\.env|config\.json|credentials\.json)$/.test(name));
+    assert(!files.get(name).equals(Buffer.from('unreviewed')));
+    assert.equal(createHash('sha256').update(files.get(name)).digest('hex'),digest);
+  }
+  for(const [path,data] of files)if(path.endsWith('.md')){
+    for(const [,relative] of data.toString('utf8').matchAll(/\]\(([^)#]+)(?:#[^)]*)?\)/gu)){
+      if(/^[a-z]+:/i.test(relative))continue;
+      const target=posix.join(posix.dirname(path),decodeURIComponent(relative));
+      assert(files.has(target),path+' refers to missing '+target);
+    }
+  }
+  const pkg=JSON.parse(files.get('package.json')),lock=JSON.parse(files.get('package-lock.json'));
+  assert.equal(pkg.name,lock.name);
+  assert.equal(pkg.version,lock.packages[''].version);
+  assert.deepEqual(pkg.dependencies,JSON.parse(source.get('package.json')).dependencies);
+  assert.equal(pkg.scripts.start,kind==='desktop'?'node scripts/desktop.mjs':'node scripts/dragonbot.mjs start');
+  for(const file of ['src/bridge.mjs','src/speech-host.mjs','web/call/live.html','web/manage/dist/app.js','scripts/dragonbot.mjs'])
+    assert(files.has(file),file);
+  assert.equal(files.has('desktop/electron/package-lock.json'),kind==='desktop');
+  assert.equal(files.has('desktop/shortcuts.ps1'),kind!=='container');
+  assert.equal(files.has('web/manage/node_modules'),false);
+  assert.equal(files.has('web/manage/app.tsx'),false);
+  if(kind==='container')assert(![...files.keys()].some(path=>path.endsWith('.ps1')||path.startsWith('desktop/')));
+});
+test('only the reviewed Dockerfile is allowed, with a pinned image and no external listener',()=>{
+  checkPath('scripts/container/Dockerfile');
+  assert.throws(()=>checkPath('scripts/unreviewed/Dockerfile'));
+  const docker=source.get('scripts/container/Dockerfile').toString();
+  assert.match(docker,/^ARG NODE_IMAGE=node:.*@sha256:[0-9a-f]{64}$/m);
+  assert.doesNotMatch(docker,/--online|^EXPOSE|COPY \. /m);
+  assert.match(docker,/^USER node$/m);
+  assert.throws(()=>payload('server',source,new Map()));
+  assert.throws(()=>payload('portable',source,assets));
+});
+test('only an exact archive, with all payload bytes and no extra names, passes readback',()=>{
+  const entry='docs/文档.md',name='DragonBot',data=Buffer.from('a'),files=new Map([[entry,data]]);
+  const archive=extra=>checkArchive(zipSync(extra),name,files);
+  const clean={[name+'/'+entry]:data};
+  archive(clean);
+  assert.throws(()=>archive({}));
+  assert.throws(()=>archive({[name+'/'+entry]:Buffer.from('b')}));
+  assert.throws(()=>archive({...clean,'DragonBot/../hidden':data}));
+  assert.throws(()=>archive({...clean,'extra':data}));
+});

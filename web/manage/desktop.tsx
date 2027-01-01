@@ -27,7 +27,7 @@ const choices=(values:number[],unit:string,value:number,onChange:(v:number)=>voi
 export function DesktopPanel(){
   const {current:c,flash}=useBoard(),desk=window.dragonDesktop!,id=c.id;
   const [item,set]=useState<State>(),[error,setError]=useState(''),[draft,edit]=useState<string>(),[busy,setBusy]=useState(false);
-  const generation=useRef(0),saved=useRef(''),working=useRef(false);
+  const generation=useRef(0),originalWord=useRef(''),working=useRef(false);
   useDirty('wake-word',draft!==undefined&&draft!==item?.options.word);
   useEffect(()=>{
     let disposed=false,timer:number;
@@ -49,6 +49,9 @@ export function DesktopPanel(){
   },[desk,id]);
   if(!item)return <Load error={error}/>;
   const state=item,{options:o,revision:r}=state;
+  // Moving the pet or changing subtitles also advances the revision. Take
+  // that latest revision only while the field being edited is unchanged.
+  const wordConflict=draft!==undefined&&draft!==o.word&&originalWord.current!==o.word;
   async function perform(action:()=>Response<State|{login:Login}>,word=false){
     if(working.current)return;
     working.current=true;
@@ -84,7 +87,7 @@ export function DesktopPanel(){
         <Card title="桌面形象" action={<button className="plain" disabled={busy} onClick={()=>perform(()=>desk.reset(id,r))}><RotateCcw/>恢复默认</button>}>
           <LinkRow icon={Cat} title="显示桌宠" desc="每位伙伴单独设置，可以同时显示多位。"
             extra={toggle('显示桌宠','show',state.busy||!c.enabled&&!o.show)}/>
-          {o.show&&(state.failed||state.missing)&&<div className="notice">{state.failed?'形象窗口启动失败，请关闭后重试。':'还没有可用的动态形象，先用星标代替。请检查通话中心的形象设置。'}</div>}
+          {o.show&&(state.failed||state.missing)&&<div className="notice">{state.failed?'形象窗口启动失败，请关闭后重试。':'动态形象未加载，先显示星标。请检查通话形象和系统的 WebGL 2 支持。'}</div>}
           <LinkRow icon={ArrowUpToLine} title="保持置顶" extra={toggle('保持置顶','top')}/>
           <LinkRow icon={PictureInPicture2} title="半身形象" extra={toggle('半身形象','portrait')}/>
           <LinkRow icon={Eye} title="形象不透明度" desc="按住 Shift 滚动也能调节。" extra={choices([20,30,40,50,60,70,80,90,100],'%',o.opacity,
@@ -103,14 +106,16 @@ export function DesktopPanel(){
         <Card title="语音唤醒" action={<span className="tag"><AudioLines/>{phases[mic.phase]}</span>}>
           <LinkRow icon={Mic} title="本地监听" desc={micHelp} extra={toggle('本地监听','listen',!o.listen&&listenDisabled)}/>
           <form className="stack" onSubmit={e=>{e.preventDefault();
-            if(draft!==undefined)void perform(()=>desk.save(id,saved.current,{word:draft.trim()}),true);}}>
-            <label>唤醒词<input maxLength={20} value={draft??o.word} onChange={e=>{
-              if(draft===undefined)saved.current=r;
+            if(draft!==undefined&&draft!==o.word&&draft.trim()&&!wordConflict&&!error)
+              void perform(()=>desk.save(id,r,{word:draft.trim()}),true);}}>
+            <label>唤醒词<input maxLength={20} disabled={busy} value={draft??o.word} onChange={e=>{
+              if(draft===undefined||draft===o.word)originalWord.current=o.word;
               edit(e.target.value);
             }}/></label>
+            {wordConflict&&<p className="notice">唤醒词已改为「{o.word}」。请先取消编辑，再核对新的唤醒词。</p>}
             {draft!==undefined&&draft!==o.word&&<div className="btn-row">
               <button type="button" disabled={busy} onClick={()=>edit(undefined)}>取消</button>
-              <button className="primary" disabled={busy||!draft.trim()}>保存唤醒词</button>
+              <button className="primary" disabled={busy||wordConflict||!!error||!draft.trim()}>保存唤醒词</button>
             </div>}
           </form>
         </Card>

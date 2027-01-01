@@ -95,6 +95,7 @@ test('management serves only its asset map. Tickets stay in fragments, authentic
   assert.equal((await send('/?token='+token)).status,400);
   const session=await claim(url);
   assert.equal(session.status,200);
+  assert.equal(session.data.protocol,1);
   assert.equal(session.data.remote,false);assert.equal(session.data.pending,false);
   assert.ok(session.data.csrf);assert.notEqual(session.data.id,session.data.csrf);
   assert.match(session.headers['set-cookie'][0],/HttpOnly; SameSite=Strict/);

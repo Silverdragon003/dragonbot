@@ -1,7 +1,7 @@
 import {spawnSync} from 'node:child_process';
 import {createCipheriv,createDecipheriv,randomBytes} from 'node:crypto';
-import {closeSync,constants,fstatSync,openSync,readFileSync,realpathSync} from 'node:fs';
-import {isAbsolute,join,relative,resolve,sep} from 'node:path';
+import {closeSync,constants,fstatSync,lstatSync,openSync,readFileSync,readdirSync,realpathSync,writeFileSync} from 'node:fs';
+import {dirname,isAbsolute,join,relative,resolve,sep} from 'node:path';
 
 // These are host-only capabilities. No credentials or per-user filenames are
 // arguments to PowerShell, and neither diagnostics nor input are logged.
@@ -62,6 +62,29 @@ function fileKey(root,file){
     if(bytes.length!==32)throw locked();
     return bytes;
   }finally{closeSync(fd);}
+}
+
+// Explicit first use only. Never create, rotate or print a key on startup.
+// Resolve both parents before writing: a link into the vault is not a backup.
+export function initializeMasterKey({root,env=process.env}){
+  if(process.platform==='win32')throw Object.assign(Error('DPAPI'),{code:'windowsKey'});
+  const file=env.DRAGONBOT_MASTER_KEY_FILE;
+  if(!root||!isAbsolute(root)||!file||!isAbsolute(file))throw locked();
+  if(root!==resolve(root)||file!==resolve(file)||!outside(file,root)||!outside(root,file))throw locked();
+  if(lstatSync(file,{throwIfNoEntry:false}))throw Object.assign(Error('Already exists'),{code:'keyExists'});
+  const dir=dirname(file),owner=lstatSync(dir);
+  if(!owner.isDirectory()||owner.uid!==process.getuid()||(owner.mode&0o022)||
+     realpathSync.native(dir)!==dir)throw locked();
+  const existing=lstatSync(root,{throwIfNoEntry:false});
+  if(existing){
+    if(!existing.isDirectory()||realpathSync.native(root)!==root||existing.uid!==process.getuid()||
+       (existing.mode&0o022)||readdirSync(root).length)throw locked();
+  }else if(realpathSync.native(dirname(root))!==dirname(root))throw locked();
+  const bytes=randomBytes(32);
+  try{
+    writeFileSync(file,bytes,{flag:'wx',mode:0o600,flush:true});
+    fileKey(root,file).fill(0);
+  }finally{bytes.fill(0);}
 }
 
 function portable(key){

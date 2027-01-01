@@ -1,9 +1,9 @@
 // The installed Codex client owns sign-in and refresh. No credential files,
 // session tokens, shared daemons or network listeners belong to DragonBot.
 import {spawn,execFile} from 'node:child_process';
-import {existsSync,mkdtempSync,mkdirSync,rmSync,readFileSync,lstatSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,rmSync,readFileSync,lstatSync} from 'node:fs';
 import {randomUUID} from 'node:crypto';
-import {localRoot} from '../paths.mjs';
+import {executableFile,localRoot} from '../paths.mjs';
 import {tmpdir} from 'node:os';
 import {join,isAbsolute,delimiter} from 'node:path';
 import {promisify} from 'node:util';
@@ -44,7 +44,7 @@ export function cleanEnvironment(environment=process.env){
 }
 let cached;
 export async function codexPath(){
-  if(cached&&existsSync(cached))return cached;
+  if(cached&&executableFile(cached))return cached;
   const candidates=[];
   if(process.platform==='win32'){
     // Desktop shortcuts do not normally inherit the app's private PATH.
@@ -69,7 +69,7 @@ export async function codexPath(){
       candidates.push(join(base,'codex',part));
     }
   }
-  cached=candidates.find(file=>existsSync(file));
+  cached=candidates.find(executableFile);
   if(!cached)throw subscriptionFailure('missing');
   return cached;
 }
@@ -100,10 +100,10 @@ function routeFile(root,name){
     bytes[0]===254&&bytes[1]===255?'utf-16be':'utf-8';
   return new TextDecoder(encoding,{fatal:true}).decode(bytes).trim();
 }
-export function codexHost(root=localRoot){
+export function codexHost(root=localRoot,env=process.env){
   // Desktop workers and helpers receive the confirmed target at launch.
   // Only a standalone process may discover a destination from the files.
-  const route=process.env.ASTRA_CODEX_ROUTE;
+  const route=env.ASTRA_CODEX_ROUTE;
   if(route!==undefined){
     if(route==='local')return '';
     if(route.startsWith('remote:')&&sshDestination.test(route.slice(7)))return route.slice(7);
@@ -120,8 +120,10 @@ export function codexHost(root=localRoot){
   throw subscriptionFailure();
 }
 export function sshCodex(host,env=process.env){
-  if(typeof host!=='string'||!sshDestination.test(host)||!env.SystemRoot)throw subscriptionFailure();
-  const exe=join(env.SystemRoot,'System32','OpenSSH','ssh.exe');
+  const windows=process.platform==='win32';
+  if(typeof host!=='string'||!sshDestination.test(host)||windows&&!env.SystemRoot)throw subscriptionFailure();
+  // Keep SSH fixed to the platform client, never a command from the route file or PATH.
+  const exe=windows?join(env.SystemRoot,'System32','OpenSSH','ssh.exe'):'/usr/bin/ssh';
   // Only fixed flags and our UUID enter the POSIX shell. Send all JSON over
   // stdin. Never install an EXIT trap until this invocation owns the directory.
   const root='/tmp/dragonbot-'+randomUUID(),cwd=root+'/empty';

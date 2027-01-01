@@ -1,5 +1,5 @@
 export type Grant='read'|'edit'|'memory'|'call';
-export type Session={id:string,remote:boolean,csrf:string,pending:boolean,expiresAt:number,grants:Record<string,Grant[]>};
+export type Session={protocol:number,id:string,remote:boolean,csrf:string,pending:boolean,expiresAt:number,grants:Record<string,Grant[]>};
 export type Provider='api'|'subscription'|'deepseek'|'custom';
 export type Values=Record<string,string|boolean|number>;
 export type Profile=Values & {
@@ -11,13 +11,19 @@ export type State={phase:string,run?:string,offline:boolean,running:boolean,issu
 export type Companion={id:string,name:string,greeting:string,avatar:string,preset:string,revision:string,enabled:boolean,
   qqBound:boolean,qqPaused:boolean,chatSource?:Provider,callSource?:Provider,auxSource?:Provider|'',
   hasOpenAI?:boolean,hasDeepSeek?:boolean,hasCustom?:boolean,localAsr?:boolean,state:State,connection?:string};
-export type Roster={companions:Companion[],offline:boolean,platform:string,plugins:string[]};
+export type Capabilities={system:'win32'|'darwin'|'linux'|'other',container:boolean,
+  desktop:'separate'|'preview'|'unverified',login:'desktop'|'unavailable',devices:'receiver',gpu:'untested'};
+export type Roster={companions:Companion[],offline:boolean,platform:string,plugins:string[],capabilities?:Capabilities};
+export const hostLabel=(cap?:Capabilities)=>cap?
+  ({win32:'Windows',darwin:'macOS',linux:'Linux',other:'其他系统'}[cap.system]+(cap.container?' 容器':' 后台')):'后台';
 export type Detail=Companion & {profile:Profile,avatars?:{id:string,label:string,kind:string}[]};
 export type Entry={id:string,text?:string,pinned?:boolean,user?:string,assistant?:string,at?:number};
 export type Page={result:string,section:string,items:Entry[],revision:string,total:number,filtered:number,page:number,pages:number};
 export type Choice={id:string,name:string,hint?:string,group?:string,disabled?:boolean};
 export type Voice=Choice & {language:string,ttsModels:Record<string,string>,refText?:string,voiceStyles?:Record<string,unknown>};
 export type Settings={
+  components?:Partial<Record<'sensevoice'|'qwen'|'irodori'|'breeze'|'breeze-int4'|'voxcpm'|'memory',
+    'unknown'|'missing'|'detected'|'pending'|'keyword'|'vector'>>,
   revision:string,preferences:Values,choices:Record<string,Choice[]>,ranges:Record<string,{min:number,max:number,unit?:string,decimals?:number}>,
   voices:Voice[],hiddenVoices:Voice[],voiceRevision:string,engines:{models:Record<string,boolean>,ja:boolean,zh:boolean,asr:boolean,qwenAsr:boolean},
   captionModels:Choice[],native:{choices:Choice[],tuning:Values},call:Call,phone?:Values,bili?:{phase:string,matrix?:string[],name?:string,signed?:boolean,paused?:boolean}
@@ -84,6 +90,13 @@ export function localLink(url:string|undefined){
     if(dest.protocol==='http:'&&dest.hostname==='127.0.0.1'&&dest.port&&!dest.username&&!dest.password&&dest.hash)
       return dest.href;
   }catch{}
+}
+// The desktop panel can open isolated loopback windows only. Leave the QR
+// on screen there instead of offering a link the shell would silently drop.
+export function invitationLink(call?:Call){
+  const local=localLink(call?.localUrl);
+  if(local)return local;
+  if(!window.dragonDesktop&&call?.phoneUrl?.startsWith('https://'))return call.phoneUrl;
 }
 export function download(filename:string,payload:string){
   const raw=atob(payload),bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));

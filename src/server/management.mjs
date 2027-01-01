@@ -2,6 +2,8 @@ import {avatarLibrary} from '../calls/avatar.mjs';
 import {createOperations} from './operations.mjs';
 import {requireHttp,profileId} from './auth.mjs';
 import {fault} from './worker.mjs';
+import {platformReport} from './platform.mjs';
+import {modelConnection} from './catalog.mjs';
 
 const names=new Set(['start','stop','reload','models','qq.scan','qq.select','qq.confirm','qq.cancel','qq.pause','qq.resume',
   'preference','memory','call','voiceImport','voiceEdit','audition','phoneTunnel','nativeVoice','avatarStudio','bili']);
@@ -38,6 +40,7 @@ function visibleProfile(session,profile){
 // active call and worker's retire gate in case work arrived between requests.
 export function createManagement(host,{settings,connections,devices,operations=createOperations(),retryMs=1000}){
   const {profiles,service,events}=host;
+  const capabilities=platformReport({env:host.env,kind:host.kind});
   const pending=new Map(),applying=new Set(),timers=new Map(),actions=new Map();
   let closed=false;
   const changed=id=>events.emit({id,type:'profile'});
@@ -94,7 +97,12 @@ export function createManagement(host,{settings,connections,devices,operations=c
     actions.set(lock,true);
     try{
       if(['start','reload','stop'].includes(action)){
-        if(connections.busy(id)||action==='start'&&pending.has(id))throw fault('busy');
+        if(connections.busy(id))throw fault('busy');
+        // A failed restart leaves a stopped companion with just a Start
+        // button. Retry it without bypassing an in-call deferral or treating
+        // an already-running worker with the previous settings as updated.
+        const waiting=pending.get(id);
+        if(action==='start'&&waiting&&(waiting.phase!=='error'||service.status(id).running))throw fault('busy');
         if(action!=='start')await service.stop(id);
         if(action!=='stop')await service.start(id);
         pending.delete(id);
@@ -128,10 +136,17 @@ export function createManagement(host,{settings,connections,devices,operations=c
   }
   async function route({method,path,session,body={},query=new URLSearchParams(),match}){
     requireHttp(!closed&&!host.draining(),'busy',503);
+    if(path==='/v1/model-connection'){
+      local(session);
+      requireHttp(method==='GET','method',405);
+      requireHttp(!query.size);
+      return data(modelConnection(host));
+    }
     if(path==='/v1/companions'){
       if(method==='GET'){
         const visible=profiles.list().filter(p=>permitted(session,p.id));
         return data({companions:visible.map(p=>summary(session,p)),offline:host.offline,platform:process.platform,
+          ...(!session.remote&&{capabilities}),
           plugins:session.remote||host.plugins?.bilibili===false?[]:['bilibili']});
       }
       local(session);

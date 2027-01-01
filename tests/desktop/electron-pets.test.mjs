@@ -124,6 +124,21 @@ test('two visible pets have separate windows, greetings and microphone state',as
   await assert.rejects(f.read('c'.repeat(32)),{code:'missing'});
 });
 
+test('a shared listener only reports listening for pets actually eligible to wake',async t=>{
+  const f=fixture(t);f.q.options.listen=true;await f.start();
+  f.listener.onState({phase:'listening'});
+  assert.equal((await f.read(b)).microphone.phase,'listening');
+  for(const key of ['enabled','ready','callAvailable','asr']){
+    f.q[key]=false;await f.pets.refresh();await flush();
+    assert.equal((await f.read(b)).microphone.phase,'paused',key);
+    assert.equal((await f.read(a)).microphone.phase,'listening');
+    f.q[key]=true;await f.pets.refresh();await flush();
+  }
+  f.live(b).destroy();
+  assert.equal((await f.read(b)).microphone.phase,'paused');
+  assert.equal((await f.read(a)).microphone.phase,'listening');
+});
+
 test('microphone confirmation cannot apply to another revision',async t=>{
   const f=fixture(t);await f.start();
   await assert.rejects(f.save(f.q,{listen:true},()=>false),{code:'cancelled'});
@@ -239,6 +254,102 @@ test('a manual desktop call may coexist with mobile, but wake and further deskto
   assert.deepEqual(f.events('desktop-end'),[{action:'desktop-end',id:a,owner:call.owner,run:call.run}]);
   assert.equal(f.pets.active,false);
   assert.equal(f.live().grant,undefined);
+});
+
+test('disabling a companion defers closing her own conversation, not new calls or wake',async t=>{
+  const f=fixture(t);
+  f.q.call={phase:'active',desktop:false};
+  await f.start();await f.call();await flush();
+  const win=f.live(),other=f.live(b),{owner,run}=win.grant;
+  Object.assign(f.p,{enabled:false,ready:false,callAvailable:false});
+  for(const phase of ['connecting','active']){
+    f.p.call.phase=phase;await f.tick(1300);
+    assert.equal(f.live(),win);
+    assert.deepEqual(f.events('desktop-end'),[]);
+    assert.equal(f.syncs.at(-1).paused,true);
+    await assert.rejects(f.call(),{code:'unavailable'});
+    await assert.rejects(f.listener.onWake(a),{code:'unavailable'});
+  }
+  f.pets.menu()[0].submenu.find(x=>x.label==='挂断电话').click();
+  await flush();await f.tick(1300);
+  assert.equal(f.live(),undefined);
+  assert.deepEqual(f.events('desktop-end'),[{action:'desktop-end',id:a,owner,run}]);
+  assert.equal(f.live(b),other);
+  assert.deepEqual(f.q.call,{phase:'active',desktop:false});
+  f.q.call={phase:'idle'};await f.pets.refresh();
+  await assert.rejects(f.call(),{code:'unavailable'});
+  await assert.rejects(f.listener.onWake(a),{code:'unavailable'});
+  assert.equal(f.events('desktop-call').length,1);
+});
+
+test('a disabled pet loses an unaccepted invitation and never revives its idle window',async t=>{
+  const f=fixture(t);await f.start();await f.call();await flush();
+  const win=f.live();
+  f.p.enabled=false;await f.pets.refresh();await flush();
+  assert.equal(win.destroyed,true);
+  assert.equal(f.live(),undefined);
+  assert.equal(f.events('desktop-end').length,1);
+  f.p.enabled=true;await f.pets.refresh();await flush();
+  assert.equal(f.live().grant,undefined);
+});
+
+for(const reason of ['owner','run','suspend','exit','ended']){
+  test('disabling an active wake call preserves cleanup on '+reason,async t=>{
+    const f=fixture(t);await f.start();await f.listener.onWake(a);await flush();
+    const win=f.live(),{owner,run}=win.grant;
+    f.p.enabled=false;f.p.call.phase='active';await f.pets.refresh();
+    assert.equal(f.live(),win);
+    if(reason==='owner')f.p.call.owner=randomUUID();
+    if(reason==='run')f.p.call.run=f.p.run=randomUUID();
+    if(reason==='ended')f.p.call={phase:'idle'};
+    const replacement=structuredClone(f.p.call);
+    if(reason==='suspend')f.pets.suspend(true);
+    else if(reason==='exit')await f.close();
+    else await f.pets.refresh();
+    await flush();
+    assert.equal(win.destroyed,true);
+    assert.equal(f.live(),undefined);
+    assert.deepEqual(f.events('desktop-end'),[{action:'desktop-end',id:a,owner,run}]);
+    if(['owner','run','ended'].includes(reason))assert.deepEqual(f.p.call,replacement);
+    else assert.equal(f.p.call.phase,'idle');
+  });
+}
+
+test('moving a pet while its call is opening persists the position after the reservation',async t=>{
+  const f=fixture(t);await f.start();
+  const gate=f.delay('desktop-call'),job=f.call();
+  await f.live().save({x:32,y:98});await f.tick(400);
+  assert.deepEqual(f.events('desktop-save'),[]);
+  gate.resolve();await job;await flush();
+  assert.equal(f.live().entry.options.x,32);
+  await f.tick();
+  assert.deepEqual(f.events('desktop-save'),[{action:'desktop-save',id:a,revision:rev(1),patch:{x:32,y:98}}]);
+  assert.deepEqual(f.issues,[]);
+  assert.equal(f.q.options.x,null);
+});
+
+test('closing while an invitation is pending still flushes that pet’s last edit',async t=>{
+  const f=fixture(t);await f.start();
+  const gate=f.delay('desktop-call'),job=assert.rejects(f.call(),{code:'stale'});
+  await f.live().save({opacity:80});
+  const closed=f.close();await flush();gate.resolve();await Promise.all([job,closed]);
+  assert.equal(f.p.options.opacity,80);
+  assert.equal(f.events('desktop-save').length,1);
+  assert.equal(f.events('desktop-end').length,1);
+  assert.deepEqual(f.issues,[]);
+});
+
+test('exit closes a loading surface before waiting for its pending position save',async t=>{
+  const f=fixture(t);await f.start();
+  const gate=f.delay('desktop-call'),loading=f.delay('load');
+  const job=assert.rejects(f.call(),{code:'stale'});
+  await f.live().save({x:80,y:91});
+  gate.resolve();await flush();
+  const live=f.live(),closed=f.close();await flush();
+  assert.equal(live.destroyed,true);
+  loading.resolve();await Promise.all([job,closed]);
+  assert.deepEqual([f.p.options.x,f.p.options.y],[80,91]);
+  assert.equal(f.events('desktop-end').length,1);
 });
 
 test('a late wake reply cannot attach after the worker is replaced or close its newer call',async t=>{

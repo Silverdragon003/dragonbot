@@ -65,6 +65,9 @@ function readToken(stream){
   });
 }
 async function supervise(port,duration,fixed,inviteLifetime){
+  // Only a Windows connector is pinned. A non-Windows host can still use a
+  // separately managed fixed route, which never starts this supervisor.
+  if(process.platform!=='win32')return process.exit(3);
   if(!/^\d{1,5}$/.test(port)||+port<1024||+port>65535)return process.exit(2);
   let child,stopped=false;
   const stop=()=>{
@@ -106,12 +109,14 @@ if(process.argv[1]===self&&process.argv[2]==='--cloud-stdio'){
   supervise(process.argv[3],process.argv[4],process.argv[5]==='fixed',process.argv[6]).catch(()=>process.exit(3));
 }
 
-export async function tunnel({port,signal,onExit,duration=defaultDuration,inviteLifetime=defaultInviteMs,fixed},launch=spawn){
+export async function tunnel({port,signal,onExit,duration=defaultDuration,inviteLifetime=defaultInviteMs,fixed},
+  launch=process.platform==='win32'?spawn:null){
   signal.throwIfAborted();
   if(fixed){
     if(!validFixedRoute(fixed)||port!==fixed.port)throw Error('invalid route');
     if(fixed.external)return {origin:fixed.origin,stop(){}};
   }
+  if(!launch)throw new Error('tunnel unavailable');
   return new Promise((resolve,reject)=>{
     const child=launch(process.execPath,[self,'--cloud-stdio',String(port),String(duration),
       fixed?'fixed':'quick',String(inviteLifetime)],supervisorOptions());

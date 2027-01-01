@@ -1,6 +1,7 @@
 // Real Electron, isolated local daemon and two companion calls. The host and
 // browser never see user profiles, devices, private models or web credentials.
 import assert from 'node:assert/strict';
+import {measurePlayback,repetitions} from './call-timing-fixture.mjs';
 import {spawn} from 'node:child_process';
 import {randomUUID,randomBytes} from 'node:crypto';
 import {EventEmitter,once} from 'node:events';
@@ -41,7 +42,9 @@ async function launch(){
         write(join(folder,'runtime.js'),model.code);write(join(folder,'model.bin'),model.model);
       }
     }
-    Object.assign(env,{DRAGONBOT_DESKTOP_TEST:nonce,DRAGONBOT_TEST_NODE:process.execPath,DRAGONBOT_DESKTOP_SOAK:process.env.DRAGONBOT_DESKTOP_SOAK==='yes'?'yes':'no',LOCALAPPDATA:join(dir,'unused'),
+    const noWebgl=process.env.DRAGONBOT_CHECK_NO_WEBGL==='1';
+    if(noWebgl)assert(process.env.DRAGONBOT_CHECK_AVATARS,'set DRAGONBOT_CHECK_AVATARS to exercise a rendering failure');
+    Object.assign(env,{DRAGONBOT_CHECK_NO_WEBGL:noWebgl?'1':'0',DRAGONBOT_DESKTOP_TEST:nonce,DRAGONBOT_TEST_TIMING:process.argv.includes('--timing')?'yes':'no',DRAGONBOT_TEST_NODE:process.execPath,DRAGONBOT_DESKTOP_SOAK:process.env.DRAGONBOT_DESKTOP_SOAK==='yes'?'yes':'no',LOCALAPPDATA:join(dir,'unused'),
       DRAGONBOT_MASTER_KEY_FILE:join(dir,'master'),DRAGONBOT_TEST_ART:process.env.DRAGONBOT_CHECK_AVATARS?'yes':'no'});
     child=spawn(exe,['--user-data-dir='+dir,'--use-fake-device-for-media-stream','--mute-audio',
       '--disable-background-networking','--disable-sync','--disable-default-apps','--no-first-run',
@@ -89,7 +92,14 @@ async function run(electron){
   const {createDesktopControl}=await import('../src/server/desktop.mjs');
   const {createProtection}=await import('../src/platform/protection.mjs');
   const {loadAvatar}=await import('../src/calls/avatar.mjs');
-  const art=process.env.DRAGONBOT_TEST_ART==='yes';
+  const art=process.env.DRAGONBOT_TEST_ART==='yes',noWebgl=process.env.DRAGONBOT_CHECK_NO_WEBGL==='1';
+  if(noWebgl){
+    // Test-only Electron dependency. Simulate a machine without graphics
+    // support without changing the real launcher's GPU or sandbox policy.
+    electron=Object.create(electron,{BrowserWindow:{value:function(options){
+      return new BrowserWindow({...options,webPreferences:{...options.webPreferences,webgl:false}});
+    }}});
+  }
   const options={root:join(dir,'vault'),app:join(dir,'app'),'dragon-node':process.env.DRAGONBOT_TEST_NODE};
   const local=join(options.app,'local');
   const login={read:()=>({supported:true,enabled:false}),write:()=>assert.fail('login item')};
@@ -106,7 +116,8 @@ async function run(electron){
   }
   function measure(label){
     const list=app.getAppMetrics();
-    resources[label]={byProcess:list.map(p=>[p.type,Math.round(p.memory.privateBytes/1024)]),processes:list.length,renderers:list.filter(p=>p.type==='Tab').length,
+    resources[label]={...(list.every(p=>Number.isFinite(p.memory.privateBytes))?
+      {byProcess:list.map(p=>[p.type,Math.round(p.memory.privateBytes/1024)])}:{}),processes:list.length,renderers:list.filter(p=>p.type==='Tab').length,
       workingSetMiB:Math.round(list.reduce((n,p)=>n+p.memory.workingSetSize,0)/1024),
       ...(list.every(p=>Number.isFinite(p.memory.privateBytes))?{privateMiB:Math.round(list.reduce((n,p)=>n+p.memory.privateBytes,0)/1024)}:{})};
   }
@@ -151,11 +162,17 @@ async function run(electron){
     await showTab(w);
     await click(w,'[aria-label=显示桌宠]');
     await until(async()=>(await petRows(offline))[1].options.show&&windows().length===3,'two pets');
+    if(noWebgl){
+      const idle=windows().filter(x=>x!==w);
+      await Promise.all(idle.map(pet=>js(pet,"void Object.defineProperty(document,'hidden',{value:false,configurable:true})")
+        .catch(error=>{if(!pet.isDestroyed())throw error;})));
+      await until(()=>windows().filter(x=>x.webContents.getURL().endsWith('/placeholder.html')).length===2,'both static fallbacks');
+    }
     const pets=windows().filter(x=>x!==w);
     assert.notEqual(pets[0].webContents.session,pets[1].webContents.session);
     for(const [i,pet] of pets.entries()){
       assert.equal(await js(pet,"typeof window.dragonDesktop"),'undefined');
-      if(art){
+      if(art&&!noWebgl){
         await js(pet,"void Object.defineProperty(document,'hidden',{value:false,configurable:true})");
         await until(()=>js(pet,"document.title==='LangCore'"),'avatar');
       }
@@ -177,6 +194,12 @@ async function run(electron){
     await js(reopened,"document.querySelector('button.logout').click()");
     await until(()=>js(reopened,"!document.querySelector('nav')"),'logout');
     assert.equal(await js(reopened,"window.dragonDesktop.read('astra').then(x=>x.code)"),'unauthorized');
+    assert.equal(await js(reopened,"document.querySelector('.login button').textContent"),'关闭面板');
+    await js(reopened,"void setTimeout(()=>document.querySelector('.login button').click(),40)");
+    await until(()=>reopened.isDestroyed()&&windows().length===2,'logout close');
+    const reconnected=await shell.showPanel();
+    await showTab(reconnected);
+    assert.equal(await js(reconnected,"window.dragonDesktop.read('astra').then(x=>x.ok)"),true);
     await shell.dispose();shell=null;
     assert.equal(windows().length,0);
     assert.equal((await offline.send({action:'status'})).companions.length,2);
@@ -186,7 +209,9 @@ async function run(electron){
     }
     await offline.send({action:'stop'});
   }finally{await shell?.dispose();offline.close();}
-  const fixture=await callFixture(join(dir,'calls'),{desktopPort:5200,
+  const timing=process.env.DRAGONBOT_TEST_TIMING==='yes';
+  let benchmark;
+  const fixture=await callFixture(join(dir,'calls'),{desktopPort:5200,timing,
     avatar:id=>art?loadAvatar(local,id===first?'silver':'whale'):null});
   const {host,service,portal,observed,refused,vaults}=fixture;
   host.protection=createProtection({root:host.root});host.localRoot=local;
@@ -215,31 +240,39 @@ async function run(electron){
       await until(()=>service.status(id).call.phase==='active','active');
       assert.equal(service.status(other).call.phase,prior);
       assert.equal(await js(call,'window.callProbe.opens'),1);
-      await js(call,'window.callProbe.speak()');
-      await until(()=>observed.slice(n).some(([who,what])=>who===id&&what==='speech'),'mock speech');
-      await delay(650);
+      const measure=timing&&!keep;
+      if(measure)benchmark=await measurePlayback(script=>js(call,script),until,fixture.syntheses);
+      else{
+        await js(call,'window.callProbe.speak()');
+        await until(()=>observed.slice(n).some(([who,what])=>who===id&&what==='speech'),'mock speech');
+        await delay(650);
+      }
       if(keep){
         await click(call,'#petPill');
         await until(()=>call.getBounds().height>420,'dock expanded');
         await snapshot(call,'pet-active');
       }
-      await click(call,'#hangup');
+      // The click can synchronously close its own renderer before the
+      // evaluate reply reaches Electron. Confirm teardown in both processes.
+      await js(call,"void setTimeout(()=>document.querySelector('#hangup').click(),40)");
       await until(()=>service.status(id).call.phase==='ended'&&call.isDestroyed(),'closed call');
       await until(()=>service.status(id).stats.turns===Number(keep),'memory');
       assert.equal(service.status(other).call.phase,prior);
       assert.deepEqual(vaults.get(id).load().turns,keep?[{user:question,assistant:answer,source:'call'}]:[]);
-      assert.deepEqual(observed.slice(n).map(x=>x[1]),['opening','ready','connecting','active','asr','reply','speech','ended']);
+      const turns=Array(measure?repetitions:1).fill(['asr','reply','speech']).flat();
+      assert.deepEqual(observed.slice(n).map(x=>x[1]),['opening','ready','connecting','active',...turns,'ended']);
       await until(()=>windows().length===2,'restored pets');
     };
     await exercise(first,second,true);
     await exercise(second,first,false);
     assert.equal(vaults.get(first).load().turns.length,1);
     assert.deepEqual(refused,[]);
-    if(art)assert.deepEqual(fixture.emotes,[first,second].flatMap(id=>[[id,'input'],[id,'output']]));
+    if(art&&!noWebgl)assert.deepEqual(fixture.emotes,[first,...Array(timing?repetitions:1).fill(second)]
+      .flatMap(id=>[[id,'input'],[id,'output']]));
     assert(windows().every(win=>!win.isVisible()));
     assert.deepEqual(errors,[]);
-    write(join(dir,'result.json'),JSON.stringify({ok:true,electron:process.versions.electron,art,virtualCalls:2,
-      retention:[1,0],emotes:fixture.emotes.length,realDevices:false,resources,screenshots}));
+    write(join(dir,'result.json'),JSON.stringify({ok:true,electron:process.versions.electron,art,staticFallback:noWebgl,virtualCalls:2,
+      benchmark,retention:[1,0],emotes:fixture.emotes.length,realDevices:false,resources,screenshots}));
   }finally{
     await shell?.dispose();await control.close();await portal.close();await service.close({force:true});
   }
@@ -251,6 +284,6 @@ if(process.versions.electron){
     electron.app.exit(1);
   };
   process.on('uncaughtException',fail).on('unhandledRejection',fail);
-  setTimeout(()=>fail(Error('desktop test timed out')),110000);
+  setTimeout(()=>fail(Error('desktop test timed out')),process.env.DRAGONBOT_TEST_TIMING==='yes'?200000:110000);
   run(electron).then(()=>electron.app.exit(0),fail);
 }else await launch();

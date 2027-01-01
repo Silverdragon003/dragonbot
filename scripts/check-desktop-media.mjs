@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -20,7 +20,7 @@ const deviceSwitch = 'use-fake-device-for-media-stream';
 
 async function launch() {
   const executable = requireDesktop('electron');
-  const dir = mkdtempSync(join(tmpdir(), prefix)), nonce = randomUUID();
+  const dir = mkdtempSync(join(realpathSync.native(tmpdir()), prefix)), nonce = randomUUID();
   try {
     writeFileSync(join(dir, 'nonce'), nonce, { mode: 0o600 });
     const env = { ...process.env, DRAGONBOT_FAKE_MEDIA: nonce };
@@ -42,7 +42,7 @@ async function launch() {
 
 function verifyIsolation(app) {
   const dir = process.cwd();
-  assert.ok(basename(dir).startsWith(prefix) && dirname(dir) === resolve(tmpdir()));
+  assert.ok(basename(dir).startsWith(prefix) && dirname(dir) === realpathSync.native(tmpdir()));
   assert.ok(app.commandLine.getSwitchValue('user-data-dir'));
   assert.equal(resolve(app.commandLine.getSwitchValue('user-data-dir')), dir);
   assert.equal(readFileSync(join(dir, 'nonce'), 'utf8'), process.env.DRAGONBOT_FAKE_MEDIA);

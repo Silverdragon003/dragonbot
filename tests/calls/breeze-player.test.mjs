@@ -16,6 +16,8 @@ test('the answer page reports PCM capability without exposing companion streamin
   assert.match(page,/id="callTiming"/);
 });
 const handlers=client.slice(client.indexOf('function stopReply('),client.indexOf('async function pollLocal('));
+const hangup=client.slice(client.indexOf('function notifyStop('),client.indexOf('function release('))+
+  client.slice(client.indexOf('function endCall('),client.indexOf('function tick('));
 const decode=client.slice(client.indexOf('function bytes64('),client.indexOf('const aad='));
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 const chunk=(ms,value=1234)=>{
@@ -55,7 +57,7 @@ function phone({state='running',ack={accepted:true}}={}){
     show:(_,on)=>{env.button=on;},voiceStatus:s=>{env.hint=s;},console:{warn(){},debug:(_,s)=>stats.push(s)},
     performance:{now:()=>ctx.currentTime*1000},
     async action({action,id}){events.push([action,id]);return action==='began'?ack:{accepted:true};}};
-  const handle=runInNewContext(file('live-breeze.js')+decode+handlers+'\nhandleLocal',env);
+  const handle=runInNewContext(file('live-breeze.js')+decode+handlers+hangup+'\nhandleLocal',env);
   const send=(offset,chunks,done=false,id='a')=>handle({type:'pcm',id,end:100,zh:'测试',offset,chunks,done},1);
   function advance(t){
     ctx.currentTime=t;
@@ -362,6 +364,46 @@ test('Breeze ignores a slow began acknowledgement if interrupted after draining'
   resolve({accepted:true});await tick();
   assert.deepEqual(f.events,[['began','a']]);
   assert.ok(f.nodes[0].bus.off);
+});
+
+for(const streaming of [false,true]){
+  test('hangup includes exactly the last drained, unconfirmed clip, PCM='+streaming,async()=>{
+    for(const state of ['playing','cut','began in flight','played in flight','confirmed','rejected']){
+      const f=phone(),late=Promise.withResolvers(),beacons=[];
+      Object.assign(f.env,{control:'grant',redeemed:true,Blob,navigator:{
+        sendBeacon(url,blob){assert.equal(url,'/api/end');beacons.push(blob);return true;}
+      },async action({action}){
+        if(action==='began'&&state==='began in flight'||action==='played'&&state==='played in flight')return late.promise;
+        return {accepted:state!=='rejected'};
+      }});
+      if(streaming)f.send(0,[chunk(240)],true);
+      else f.handle({type:'speak',id:'a',end:1,sound:chunk(240)},1);
+      await tick();
+      if(state==='cut')f.handle({type:'listening'},1);
+      f.advance(state==='playing'?.1:.4);await tick();
+      f.env.notifyStop();f.env.notifyStop();
+      assert.equal(beacons.length,1);
+      const sent=JSON.parse(await beacons[0].text());
+      assert.deepEqual(sent,state.endsWith('in flight')?{control:'grant',played:'a'}:{control:'grant'},state);
+      f.env.stopReply();f.env.serial++;late.resolve({accepted:true});await tick();
+    }
+  });
+}
+
+test('pet hangup releases devices immediately but waits for loopback to settle the final playback before closing',async()=>{
+  const f=phone(),late=Promise.withResolvers(),closed=[],posts=[];
+  Object.assign(f.env,{control:'grant',redeemed:true,desktop:true,started:0,countdown:0,fallback:'',actor:null,
+    clearInterval(){},setTimeout(){},release(){closed.push('released');},removeHash(){},say(){},setMode(){},
+    async action({action}){return action==='began'?{accepted:true}:null;},
+    fetch(url,options){posts.push([url,options.keepalive,JSON.parse(options.body)]);return late.promise;}});
+  f.env.window.AstraPet={state:m=>closed.push(m)};
+  f.send(0,[chunk(240)],true);
+  f.advance(.3);await tick();
+  f.env.endCall();
+  assert.deepEqual(closed,['released']);
+  assert.deepEqual(posts,[['/api/end',true,{control:'grant',played:'a'}]]);
+  late.resolve();await tick();
+  assert.deepEqual(closed,['released','ended']);
 });
 
 test('Breeze starts a trimmed prefix without waiting for another frame; cleanup survives a retired source',()=>{

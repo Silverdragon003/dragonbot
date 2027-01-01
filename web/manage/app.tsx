@@ -3,7 +3,7 @@ import {createRoot} from 'react-dom/client';
 import {createPortal} from 'react-dom';
 import {AudioLines,BookHeart,Cat,ChartNoAxesColumn,ChevronDown,Check,CircleAlert,CloudOff,Component,Ellipsis,House,
   LogOut,Menu,MessageCircle,Monitor,Phone,Plus,Power,Settings2,Smartphone,TvMinimal,UsersRound,Video,X,type LucideIcon} from 'lucide-react';
-import {api,command,localLink,message,type Call,type Grant,type Roster,type Session} from './api';
+import {api,ApiError,command,invitationLink,message,type Call,type Grant,type Roster,type Session} from './api';
 import {Avatar,Board,Load,Mark,Modal,QR,Spinner,type Tab} from './shared';
 import {Home,Usage} from './home';
 import {ProfilePanel} from './profile';
@@ -22,18 +22,19 @@ let token=location.hash.slice(1);
 if(token||location.search)history.replaceState(null,'','/');
 const active=['ready','opening','connecting','active'];
 function Login(){
-  const [me,setMe]=useState<Session>(),[error,setError]=useState('');
+  const [me,setMe]=useState<Session>(),[error,setError]=useState(''),[retry,setRetry]=useState(false);
   useEffect(()=>{
     let disposed=false,timer:number;
     async function connect(secret?:string){
       try{
         const s=await api<Session>('/v1/session',secret?'POST':'GET',secret?{token:secret}:undefined);
         if(disposed)return;
+        if(s.protocol!==1){setError('后台和管理页版本不匹配。请更新为同一版本，再重新打开。');return;}
         setMe(s);setError('');
         if(s.pending)timer=window.setTimeout(connect,1500);
-      }catch(e){if(!disposed)setError(message(e));}
+      }catch(e){if(!disposed){setRetry(e instanceof ApiError&&e.code==='network');setError(message(e));}}
     }
-    function expire(){clearTimeout(timer);setMe(undefined);setError('会话已结束，请重新打开管理页。');}
+    function expire(){clearTimeout(timer);disposed=true;setMe(undefined);setRetry(false);setError('会话已结束。');}
     window.addEventListener('session-expired',expire);
     void connect(token);token='';
     return ()=>{disposed=true;clearTimeout(timer);window.removeEventListener('session-expired',expire);};
@@ -41,8 +42,11 @@ function Login(){
   if(me&&!me.pending&&!error)return <Dashboard me={me}/>;
   return <div className="login-wrap"><section className="login">
     <div className="wordmark"><Mark/>DragonBot</div>
-    {error?<><h1>请重新登录</h1><p>{error}</p><p>{location.protocol==='https:'?'在电脑的已配对设备中重新生成配对码。':'用电脑后台的 web 命令获取一次性入口。'}</p>
-      <button className="primary" onClick={()=>location.reload()}>重新连接</button></>:
+    {error?<><h1>{retry?'暂时无法连接':'请重新登录'}</h1><p>{error}</p>
+      {retry?<button className="primary" onClick={()=>location.reload()}>重新连接</button>:
+        window.dragonDesktop?<><p>关闭这个窗口，再从系统托盘打开 DragonBot。后台和桌宠会继续运行。</p>
+          <button className="primary" onClick={()=>window.close()}>关闭面板</button></>:
+          <p>{location.protocol==='https:'?'在电脑的已配对设备中重新生成配对码。':'用电脑后台的 web 命令获取新的登录链接。'}</p>}</>:
       me?.pending?<><h1>等待电脑确认</h1><p>请对照设备编号，在电脑上选择要共享的伙伴和权限。</p>
         <strong className="code">{me.id.slice(-8).toUpperCase()}</strong></>:<Load/>}
   </section></div>;
@@ -53,6 +57,7 @@ function Dashboard({me}:{me:Session}){
   const [error,setError]=useState(''),[toast,setToast]=useState<{text:string,error?:boolean}>(),[drawer,setDrawer]=useState(false);
   const [dialog,setDialog]=useState<'choose'|'new'|'more'|''>(''),[name,setName]=useState(''),[preset,setPreset]=useState('');
   const [pending,setPending]=useState(false),[connection,setConnection]=useState<(Call & {id:string})>();
+  const invitation=useRef(0);
   const toastTimer=useRef<number>(undefined),version=useRef(0),edits=useRef(new Set<string>());
   const dirty=useCallback((key:string,on:boolean)=>{if(on)edits.current.add(key);else edits.current.delete(key);},[]);
   const flash=useCallback((text:string,error=false)=>{
@@ -127,15 +132,21 @@ function Dashboard({me}:{me:Session}){
     catch(e){flash(message(e),true);}finally{setPending(false);}
   }
   async function call(action:string){
-    const id=current!.id;
+    // A slow phone invitation can complete after the user dismissed it and
+    // started a different one. It must not close or replace the new dialog.
+    const id=current!.id,sequence=++invitation.current;
     if(action!=='end')setConnection({id,phase:'opening',desktop:action.startsWith('desktop-'),video:action==='desktop-video'});
     try{
       const result=await command<Call>(id,'call',{action});
       await refresh();
+      if(sequence!==invitation.current)return;
       setConnection(prev=>prev?.id===id&&action!=='end'&&result.phase==='ready'?{id,...result}:undefined);
-    }catch(e){setConnection(undefined);flash(message(e),true);await refresh();}
+    }catch(e){
+      if(sequence===invitation.current){setConnection(undefined);flash(message(e),true);}
+      await refresh();
+    }
   }
-  const link=localLink(connection?.localUrl)??(connection?.phoneUrl?.startsWith('https://')?connection.phoneUrl:undefined);
+  const link=invitationLink(connection);
   const s=current.state;
   const pages={home:<Home/>,profile:<ProfilePanel/>,memory:<MemoryPanel/>,usage:<Usage/>,preferences:<SettingsPanel view="preferences"/>,
     call:<SettingsPanel view="call"/>,components:<SettingsPanel view="components"/>,bili:<SettingsPanel view="bili"/>,
@@ -184,7 +195,7 @@ function Dashboard({me}:{me:Session}){
           {roster.companions.map(c=><button className="pick" key={c.id} onClick={()=>change(c.id)}><Avatar c={c}/>{c.name}{c.id===current.id&&<Check/>}</button>)}
           {!me.remote&&<button className="subtle" onClick={()=>setDialog('new')}><Plus/>添加伙伴</button>}
         </div></Modal>}
-      {dialog==='new'&&<Modal title="添加伙伴" close={()=>setDialog('')}>
+      {dialog==='new'&&<Modal title="添加伙伴" busy={pending} close={()=>setDialog('')}>
         <div className="stack"><label>名字<input maxLength={24} autoFocus value={name} onChange={e=>setName(e.target.value)}/></label>
           <label>起始设定<select value={preset} onChange={e=>setPreset(e.target.value)}><option value="">自定义</option><option value="whale">蓝鲸女仆</option></select></label>
           <button className="primary" disabled={pending||!name.trim()} onClick={add}>添加并继续设置</button></div></Modal>}
@@ -194,7 +205,9 @@ function Dashboard({me}:{me:Session}){
             {connection.matrix&&!me.remote&&<QR matrix={connection.matrix}/>}
             {link&&<a className="button primary" href={link} rel="noopener noreferrer" target="_blank" onClick={()=>setConnection(undefined)}>
               {connection.video?<Video/>:<AudioLines/>}打开接听页</a>}
-            <p>{connection.desktop?'在独立页面点击接听后，浏览器才会请求设备权限。':'邀请仅供本次接听，请勿转发。'}</p></>}
+            <p>{connection.desktop?(roster.capabilities?.container?
+              '请在容器宿主机上打开。仅转发管理页时，接听页无法连接。':'请在运行后台的电脑上打开。麦克风和镜头由接听设备授权。'):
+              window.dragonDesktop?'请用手机扫码接听。二维码仅供本次通话，请勿转发。':'邀请仅供本次接听，请勿转发。'}</p></>}
           <button className="plain danger" onClick={()=>call('end')}>取消邀请</button></div></Modal>}
       {toast&&createPortal(<div className={'toast '+(toast.error?'err':'')} role="status">{toast.error?<CircleAlert/>:<Check/>}{toast.text}
         <button aria-label="关闭提示" className="icon" onClick={()=>setToast(undefined)}><X/></button></div>,document.querySelector('dialog[open]')??document.querySelector('.layout')??document.body)}

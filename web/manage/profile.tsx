@@ -8,6 +8,7 @@ const columns={chat:'聊天',call:'通话',aux:'通话辅助'};
 type Slot=typeof slots[number];
 type ModelInfo={id:string,label?:string,images?:boolean,efforts?:string[],window?:number,maxWindow?:number};
 type Catalog={models:ModelInfo[],defaultModel?:string,realtime?:boolean};
+type ModelConnection={subscription:'local'|'ssh'|'invalid',proxy:{mode:'auto'|'manual'|'off'|'invalid',services:Provider[]}};
 const effortNames:Record<string,string>={none:'关闭',minimal:'最低',low:'低',medium:'中',high:'高',xhigh:'更高',max:'最高'};
 const keys:Record<Provider,Record<Slot,string>>={
   api:{chat:'model',call:'apiVoiceModel',aux:'apiAuxModel'},
@@ -27,11 +28,30 @@ function route(p:Profile,slot:Slot){
   return selected||(p.callSource==='api'?p.chatSource:p.callSource);
 }
 
+function ConnectionInfo({value,container}:{value:ModelConnection,container?:boolean}){
+  const {subscription,proxy}=value;
+  const location={local:container?'后台容器':'本机',ssh:'远程 SSH',invalid:'配置异常'}[subscription];
+  const mode={auto:'自动',manual:'手动',off:'关闭',invalid:'配置异常'}[proxy.mode];
+  return <div className="sample" aria-live="polite">
+    <div className="btn-row">
+      <span className="tag">Codex 订阅 · {location}</span>
+      <span className="tag">代理 · {mode}</span>
+      <small>所有伙伴共用</small>
+    </div>
+    {subscription==='ssh'&&<p className="hint">请在远程主机的 Codex 中登录 ChatGPT。订阅请求涉及的消息、记忆或画面会经 SSH 发往远端，不使用本机代理。</p>}
+    {subscription==='invalid'&&<p className="hint">请在后台检查 Codex 的连接方式和 SSH 配置。</p>}
+    {proxy.mode==='invalid'?<p className="hint">无法读取代理配置，请在后台检查代理设置。</p>:
+      proxy.mode!=='off'&&<p className="hint">{proxy.services.length?
+        '代理适用范围包括 '+proxy.services.map(s=>labels[s]).join('、')+'。':'当前没有服务使用本机代理。'}</p>}
+  </div>;
+}
+
 export function ProfilePanel(){
   const {current:c,me,roster,change,refresh,flash}=useBoard();
   const path=pathFor(c.id);
   const {item,error,setItem,reload}=useFetch<Detail>(path);
   const [section,setSection]=useState<'bio'|'models'>(c.state.issue==='noKey'?'models':'bio');
+  const connection=useFetch<ModelConnection>(section==='models'&&!me.remote?'/v1/model-connection':null);
   const [draft,edit]=useState<Values>({}),[key,setKey]=useState<Provider>(),[secret,setSecret]=useState('');
   const [lists,setLists]=useState<Partial<Record<Provider,Catalog>>>({});
   const [create,setCreate]=useState(false),[name,newName]=useState(''),[compare,setCompare]=useState<Profile>();
@@ -118,11 +138,12 @@ export function ProfilePanel(){
   }
   return <>
     <Heading title="伙伴管理" caption="每位伙伴单独保存资料、模型和记忆。">
-      {!me.remote&&<button disabled={changed} onClick={()=>setCreate(true)}><Plus/>添加伙伴</button>}
+      {!me.remote&&<button disabled={busy||changed} onClick={()=>setCreate(true)}><Plus/>添加伙伴</button>}
     </Heading>
     <div className="people">{roster.companions.map(row=><button key={row.id} disabled={me.remote&&!me.grants[row.id]?.includes('edit')}
       className={c.id===row.id?'selected':''} onClick={()=>change(row.id,'profile')}><Avatar c={row}/>{row.name}</button>)}</div>
     <Card>
+      <fieldset className="form-fields" disabled={busy} aria-busy={busy}>
       <div className="spread">
         <div className="segments">
           <button aria-pressed={section==='bio'} onClick={()=>setSection('bio')}>角色资料</button>
@@ -161,16 +182,24 @@ export function ProfilePanel(){
             {([['useEnv','允许使用电脑的 OpenAI 环境变量'],['useDeepLocal','允许使用本机保存的 DeepSeek 密钥或环境变量']] as const).map(([field,title])=>
               <div key={field} className="spread"><span>{title}</span><Switch label={title} checked={!!p[field]} onChange={value=>set(field,value)}/></div>)}
           </div></details>}
-        {p.localAsr&&<p className="hint">这套通话配置会使用本地语音识别。接听前请安装中文或日语配音组件。</p>}
+        {p.localAsr&&<p className="hint">{!me.remote&&roster.capabilities?.container?
+          '这种通话方式需要在容器中挂载识别模型及中文或日语配音组件。':
+          '这种通话方式需要在后台安装语音识别和中文或日语配音组件。'}{!me.remote&&'可在「本地组件」查看检测结果。'}</p>}
       </div>}
       {changed&&<SaveBar busy={busy} reset={reset} save={save}/>}
+      </fieldset>
     </Card>
-    {section==='models'&&!me.remote&&<Card title="服务凭据">
+    {section==='models'&&!me.remote&&<Card title="服务凭据与连接" action={
+      <button className="plain" disabled={busy||(!connection.item&&!connection.error)}
+        onClick={()=>{setLists({});connection.setItem(undefined);connection.reload();}}><RefreshCw/>刷新连接设置</button>}>
+      {connection.error?<p className="notice"><AlertCircle/>{connection.error}</p>:
+        connection.item?<ConnectionInfo value={connection.item} container={roster.capabilities?.container}/>:
+          <p className="hint">正在读取连接设置…</p>}
       {changed&&<p className="hint">先保存模型选择，再填写密钥或获取列表。</p>}
       {sources.map(source=><div className="credential" key={source}>
-        <div><b>{labels[source]}</b><small>{source==='subscription'?'在电脑的 Codex 中登录 ChatGPT':p[configured[source]]?<><CheckCircle2/>已配置</>:source==='custom'?'本地模型可留空':'未配置'}</small></div>
+        <div><b>{labels[source]}</b><small>{source==='subscription'?'使用 Codex 中登录的 ChatGPT 账号':p[configured[source]]?<><CheckCircle2/>已配置</>:source==='custom'?'本地模型可留空':'未配置'}</small></div>
         <div className="btn-row">
-          <button disabled={busy||changed||roster.offline} className="plain" onClick={()=>perform(async()=>{
+          <button disabled={busy||changed||roster.offline||source==='subscription'&&connection.item?.subscription==='invalid'} className="plain" onClick={()=>perform(async()=>{
             const result=await command<Catalog>(c.id,'models',{source,revision:original.revision});
             setLists(old=>({...old,[source]:result}));flash('已获取 '+result.models.length+' 个模型。');
           })}><RefreshCw/>获取模型</button>
@@ -178,14 +207,14 @@ export function ProfilePanel(){
         </div>
       </div>)}
     </Card>}
-    {key&&<Modal title={labels[key]+' 密钥'} close={()=>{setKey(undefined);setSecret('');}}>
+    {key&&<Modal title={labels[key]+' 密钥'} busy={busy} close={()=>{setKey(undefined);setSecret('');}}>
       <div className="stack">
         <p>只用于 {c.name}。{key==='custom'?'将发送至 '+p.endpoint+'。':''}保存后只显示配置状态。</p>
         <label>API Key<input type="password" autoComplete="off" autoFocus value={secret} onChange={e=>setSecret(e.target.value)}/></label>
         <div className="spread">{p[configured[key]]&&<button className="plain danger" disabled={busy} onClick={()=>updateSecret(key,'')}>清除已保存的密钥</button>}
           <button className="primary" disabled={busy||!secret.trim()} onClick={()=>updateSecret(key,secret.trim())}>{busy&&<Spinner/>}确认并保存</button></div>
       </div></Modal>}
-    {create&&<Modal title="添加伙伴" close={()=>setCreate(false)}><div className="stack">
+    {create&&<Modal title="添加伙伴" busy={busy} close={()=>setCreate(false)}><div className="stack">
       <label>名字<input autoFocus maxLength={24} value={name} onChange={e=>newName(e.target.value)}/></label>
       <button className="primary" disabled={busy||!name.trim()} onClick={()=>perform(add)}>创建伙伴</button></div></Modal>}
     {compare&&<Modal title="核对最新资料" close={()=>setCompare(undefined)}><div className="stack">

@@ -1,7 +1,7 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {callRanges} from '../calls/call-options.mjs';
 import {qwenAsr,senseAsr} from '../calls/local-asr.mjs';
-import {parseTuning} from '../calls/native-voice.mjs';
+import {designSpec,parseTuning,stock} from '../calls/native-voice.mjs';
 import {phoneOrigin,validTunnelToken} from '../calls/phone-tunnel.mjs';
 import {modelFor,modelsByLanguage,ttsSettings} from '../calls/tts-models.mjs';
 import {voiceStyleFields} from '../calls/voice-styles.mjs';
@@ -9,6 +9,7 @@ import {withManagedUpload} from '../desktop-import.mjs';
 import {modelId} from '../companion.mjs';
 import {looksSecret} from '../memory/guards.mjs';
 import {fault} from './worker.mjs';
+import {componentReport} from './platform.mjs';
 
 const bools=['multiReply','proactive','browsePreference','qqVoice','qqVoiceResident','qqVoiceCaption',
   'callTiming','audioStreaming','topicsEnabled','topicIdeas'];
@@ -17,6 +18,9 @@ const ongoing=['opening','ready','connecting','active'];
 const voiceId=id=>typeof id==='string'&&/^[a-z][a-z0-9_-]{0,30}$/.test(id);
 const clean=(s,max=240)=>typeof s==='string'&&s.length<=max&&s.isWellFormed()&&!/[\x00-\x1f]/.test(s)&&!looksSecret(s);
 const label=s=>clean(s)&&!/[\\/]/.test(s);
+const personalKey=key=>typeof key==='string'&&/^v[a-f0-9]{16}$/.test(key);
+const nativeKey=key=>personalKey(key)||voiceId(key)&&(Object.hasOwn(stock,key)||['silver','frost','sugar'].includes(key));
+const nativeLabel=s=>label(s)&&!/voice[_-][a-z0-9_-]{8,}/i.test(s);
 const caption=id=>modelId(id)&&!/(?:^|:)\/|(?:^|\/)\.\.(?:$|\/)/.test(id)&&!looksSecret(id);
 const list=v=>Array.isArray(v)?v:[];
 const options=values=>Object.entries(values).map(([id,name])=>({id,name}));
@@ -70,8 +74,12 @@ function metadata(menus,remote){
   const voices=catalog(menu.voices,remote);
   const captionModels=list(menu.captionModels).filter(c=>caption(c?.id)&&clean(c?.name))
     .map(({id,name,hint})=>({id,name,...(label(hint)&&{hint})}));
-  const choices=list(menus.native?.choices).filter(c=>voiceId(c?.key)&&label(c.name))
-    .map(({key,name,group})=>({id:key,key,name,...(label(group)&&{group})}));
+  // Return only local handles and display labels, never project voice IDs or
+  // design records. Old user-defined names can contain paths or IDs. Keep
+  // such voices removable under a neutral label.
+  const choices=list(menus.native?.choices).filter(c=>nativeKey(c?.key)&&(personalKey(c.key)||nativeLabel(c.name)))
+    .map(({key,name,group},index)=>({id:key,key,name:nativeLabel(name)?name:'项目声线 '+(index+1),
+      ...(nativeLabel(group)&&{group})}));
   const native={choices};
   if(remote)return {voices,engines,captionModels,native};
   native.tuning=parseTuning(menus.native?.tuning);
@@ -122,8 +130,29 @@ function controls(stats,menu,remote){
   for(const name of [...bools,...(!remote?biliSwitches:[]),...(local?['modelStreaming']:[])])
     if(typeof stats[name]==='boolean')preferences[name]=stats[name];
   for(const name of Object.keys(ranges))if(Number.isFinite(stats[name]))preferences[name]=stats[name];
-  for(const name of Object.keys(choices))if(name==='captionModel'?caption(stats[name]):label(stats[name]))preferences[name]=stats[name];
+  for(const name of Object.keys(choices)){
+    const value=stats[name];
+    if(name==='captionModel'?caption(value):name==='voiceChoice'?nativeKey(value):label(value))preferences[name]=value;
+  }
   return {preferences,choices,ranges};
+}
+function nativeEdit(p){
+  const {action}=p;
+  if(action==='save'){
+    shape(p,['action','tuning','revision']);
+    const tuning=parseTuning(p.tuning);
+    need(tuning);
+    return {action,tuning};
+  }
+  if(action==='link'){
+    shape(p,['action','revision','name','voiceId','confirmed']);
+    const spec=designSpec(p);
+    need(p.confirmed===true&&spec&&nativeLabel(spec.name)&&!looksSecret(spec.id));
+    return {action,name:spec.name,voiceId:spec.id,confirmed:true};
+  }
+  shape(p,['action','revision','choice','confirmed']);
+  need(action==='remove'&&p.confirmed===true&&personalKey(p.choice));
+  return {action,choice:p.choice};
 }
 function checkPreference({preferences,choices,ranges},params){
   shape(params,['name','value','revision']);
@@ -280,7 +309,8 @@ export function createSettings(host){
       pick(info.phone,['mode','hostname','port','external','hasToken'])];
     const revision=createHash('sha256').update(JSON.stringify([id,status.run,form.preferences,form.choices,
       menus.voice?.voiceRevision,local])).digest('hex');
-    return {revision,...form,...info,call:callInfo(id,ctx,status,menus)};
+    return {revision,...form,...info,call:callInfo(id,ctx,status,menus),
+      ...(!ctx.remote&&{components:componentReport(status,menus.voice?.engines)})};
   }
   async function write(id,ctx,revision,task){
     need(!writing.has(id),'busy');
@@ -391,11 +421,19 @@ export function createSettings(host){
       return {result:result(reply),bili:view(id).bili};
     }
     if(action==='nativeVoice'){
-      shape(p,['action','tuning','revision']);
-      const tuning=parseTuning(p.tuning);
-      need(p.action==='save'&&tuning);
-      return write(id,ctx,p.revision,async()=>{
-        const reply=await service.command(id,{type:'nativeVoice',action:'save',tuning});
+      const edit=nativeEdit(p);
+      return write(id,ctx,p.revision,async state=>{
+        const {running,phase,offline,stats,call}=service.status(id);
+        need(running&&phase==='running'&&!offline&&!host.offline&&stats?.callAvailable===true&&
+          stats.callSource==='api'&&stats.localAsr===false,'unavailable');
+        // A saved route can be awaiting an idle worker restart.
+        const profile=host.profiles?.get(id);
+        if(profile)need(profile.enabled&&profile.hasOpenAI&&profile.callSource==='api'&&!profile.localAsr,'unavailable');
+        if(edit.action!=='save')need(!launching.has(id)&&!host.desktopOpening?.has(id)&&
+          !ongoing.includes(call?.phase)&&!ongoing.includes(state.call.phase),'calling');
+        if(edit.action==='remove')need(state.native.choices.some(v=>v.id===edit.choice),'conflict');
+        const reply=await service.command(id,{type:'nativeVoice',...edit});
+        if(reply.result==='changed')throw fault('conflict');
         if(reply.result==='ok')localChanges.set(id,randomUUID());
         return {result:result(reply),native:view(id).native};
       });

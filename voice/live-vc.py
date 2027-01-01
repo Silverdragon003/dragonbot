@@ -19,6 +19,13 @@ import numpy as np
 from scipy import signal
 import torch
 import faiss
+if os.name == 'posix':
+    # -I keeps the caller's Python paths out. Only the selected and checked
+    # RVC checkout is allowed to provide the project's own tools and infer.
+    project = Path(os.environ.pop('ASTRA_RVC_PROJECT', ''))
+    if not project.is_absolute() or project != Path.cwd():
+        raise RuntimeError('Invalid RVC project')
+    sys.path.insert(0, str(project))
 from tools.cuda_graph import configure_cuda_graph
 from infer.rtrvc import RVC
 

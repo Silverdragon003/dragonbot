@@ -1,10 +1,11 @@
 import {createHash} from 'node:crypto';
+import {setTimeout as delay} from 'node:timers/promises';
 import {existsSync,realpathSync,lstatSync} from 'node:fs';
 import {dirname,isAbsolute,join} from 'node:path';
 import {projectRoot} from '../paths.mjs';
 import {acquireOwnership,discoverRoots} from '../platform/ownership.mjs';
 import {createProtection} from '../platform/protection.mjs';
-import {openProfiles} from './profiles.mjs';
+import {identityFile,openProfiles} from './profiles.mjs';
 import {openControl} from './control.mjs';
 import {createSupervisor} from './supervisor.mjs';
 import {openSwitchJournal,rehearse} from './migration.mjs';
@@ -26,18 +27,23 @@ export function identify({root,app=projectRoot,env=process.env}){
   if(!info||info.unsafe)throw fault('unsafe');
   return info;
 }
-async function scope(options,onLost){
+async function scope(options,onLost,starting=false){
   const info=identify(options);
   const kind=info.kind;
   const app=realpathSync.native(options.app??projectRoot);
   if(kind!=='separate'&&(!info.exists||!options.app||!existsSync(join(app,'desktop','companions.ps1'))||
       !existsSync(join(app,'src','bridge.mjs'))||
       (kind==='portable'&&realpathSync.native(join(dirname(info.root),'app'))!==app)))throw fault('app');
+  // Avoid even creating the lock file in an unrelated replacement directory.
+  // The protected identity and the roster are verified after taking the lock.
+  if(kind!=='separate'&&(starting||options.action==='rollback')&&
+      !lstatSync(join(info.root,identityFile),{throwIfNoEntry:false})?.isFile())throw fault('switchRequired');
+  // Missing POSIX key material must not claim a new empty directory.
+  const env=options.env??process.env;
+  const protection=options.protection??createProtection({root:info.root,env});
   const lock=await (options.acquire??acquireOwnership)({root:info.root,kind,onLost});
   try{
     const root=lock.root;
-    const env=options.env??process.env;
-    const protection=options.protection??createProtection({root,env});
     const key=process.platform==='win32'?root.toUpperCase():root;
     const backupDir=join(dirname(root),'.dragonbot-backups',createHash('sha256').update(key).digest('hex'));
     const loc={kind,root,protection,backupDir,localRoot:join(app,'local')};
@@ -50,7 +56,8 @@ async function inspect({root,localRoot},ctx){
   // in a disposable copy. No credentials, QQ, scheduled work or cloud warmup.
   const profiles=openProfiles({root,localRoot,portable:ctx.kind==='portable',create:true,protection:ctx.protection,env:{}});
   const publicProfile=p=>({...p,enabled:true});
-  const all={get:id=>publicProfile(profiles.get(id)),list:()=>profiles.list().map(publicProfile),worker:profiles.worker};
+  const all={get:id=>publicProfile(profiles.get(id)),list:()=>profiles.list().map(publicProfile),
+    worker:(id,options)=>({...profiles.worker(id,options),rehearsal:true})};
   const service=createSupervisor({profiles:all,root,localRoot,offline:true});
   try{
     for(const {id} of profiles.list()){
@@ -64,7 +71,21 @@ async function inspect({root,localRoot},ctx){
     return {ok:true};
   }finally{await service.close({force:true});}
 }
-const verify=ctx=>rehearse({...ctx,verify:copy=>inspect(copy,ctx)});
+async function verify(ctx,{legacyReader}){
+  // Run only the trusted reader on the disposable copy after the current
+  // workers have written it. Never start an arbitrary legacy installation.
+  const legacy=ctx.kind==='separate'?null:
+    (legacyReader??(await import('./legacy-reader.mjs')).createLegacyReader)(ctx);
+  const proof=await rehearse({...ctx,verify:async copy=>{
+    await inspect(copy,ctx);
+    if(legacy){
+      const readback=await legacy(copy);
+      if(!readback?.ok)throw fault('migration-legacy');
+    }
+    return {ok:true};
+  }});
+  return {...proof,...(legacy?{legacyReadback:true}:{})};
+}
 
 async function entry(ctx,options){
   const factory=options.legacyStartup??(await import('../platform/legacy-startup.mjs')).createLegacyStartup;
@@ -85,7 +106,7 @@ export async function transition(options){
   try{
     check();
     if(isTrial){
-      const report=await verify(ctx);
+      const report=await verify(ctx,options);
       check();return report;
     }
     const {journal}=ctx,previous=journal.read();
@@ -104,7 +125,7 @@ export async function transition(options){
     }
     if(row.phase==='locked'){
       try{
-        const report=await verify(ctx);
+        const report=await verify(ctx,options);
         check();
         row=journal.advance(row.id,'verified',report);
       }catch(e){if(!lost)journal.cancel(row.id);throw e;}
@@ -115,7 +136,7 @@ export async function transition(options){
     }else if(row.phase==='activating'){
       // Recovery never restores stale files. Reverify today's data after
       // any interruption before completing a possibly partial shortcut swap.
-      const current=await verify(ctx);
+      const current=await verify(ctx,options);
       check();
       row=journal.advance(row.id,'activating',{snapshot:current.snapshot,handoffPending:handoff});
     }
@@ -143,28 +164,39 @@ export async function startHost(options){
     if(draining&&!force)throw fault('busy');
     draining=true;
     try{
-      if(!force&&await extension?.busy?.())throw fault('busy');
-      await service?.close({force,wait});
-    }catch(e){draining=false;throw e;}
+      const until=Date.now()+wait;
+      while(!force&&await extension?.busy?.()){
+        if(Date.now()>=until)throw fault('busy');
+        await delay(Math.min(150,until-Date.now()));
+      }
+      await service?.close({force,wait:Math.max(0,until-Date.now())});
+    }catch(e){if(!lost)draining=false;throw e;}
     if(onClosed)onClosed(()=>void release());else await release();
   }
   const check=()=>{if(lost)throw fault('unsafe');};
   const gone=()=>{
     lost=true;
-    if(control)void stop({force:true});
+    // The directory watchdog can fire during startup, before the control
+    // pipe exists. Stop workers now. The startup checks own any unfinished
+    // extension and will release the lock after unwinding.
+    const shutdown=control?stop({force:true}):service?.close({force:true});
+    void shutdown?.catch(()=>{}); // Stay fenced if teardown itself fails.
   };
   try{
-    ctx=await scope(options,gone);
+    ctx=await scope(options,gone,true);
     check();
+    let owner='separate';
     if(ctx.journal){
       const row=ctx.journal.read();
       if(!row||!((row.phase==='complete'&&row.to==='3.0')||
         (row.phase==='cancelled'&&row.from==='3.0')))throw fault('switchRequired');
+      if(!row.archiveId)throw fault('migration-profile');
+      owner=row.archiveId;
       const startup=await (await entry(ctx,options)).check();
       if(startup.state==='legacy')throw fault('startup-conflict');
     }
     const {root,localRoot,env,protection,kind}=ctx;
-    const profiles=openProfiles({root,localRoot,env:offline?{}:env,create:true,portable:kind==='portable',protection});
+    const profiles=openProfiles({root,localRoot,env:offline?{}:env,create:true,portable:kind==='portable',protection,owner});
     const listeners=new Set();
     const events={
       subscribe(fn){listeners.add(fn);return ()=>listeners.delete(fn);},

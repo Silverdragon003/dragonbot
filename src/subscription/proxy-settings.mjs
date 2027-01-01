@@ -1,12 +1,12 @@
 import {lstatSync,mkdirSync,readFileSync,renameSync,unlinkSync,writeFileSync} from 'node:fs';
 import {randomUUID} from 'node:crypto';
 import {join} from 'node:path';
-import {dataRoot,portableRoot} from '../paths.mjs';
+import {dataRoot,managedRoot,portableRoot} from '../paths.mjs';
 import {normalizeProxy} from './proxy.mjs';
 
 // Shared by the desktop helper and every companion, including portable installs.
 // Store only a user-entered endpoint, never system or environment credentials.
-const settingsRoot=()=>portableRoot||process.env.LOCALAPPDATA?dataRoot():null;
+const settingsRoot=()=>managedRoot??(portableRoot||process.env.LOCALAPPDATA?dataRoot():null);
 const fileName='subscription-proxy.json';
 
 export function readProxy(root=settingsRoot()){

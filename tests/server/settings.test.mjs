@@ -6,7 +6,8 @@ import {tmpdir} from 'node:os';
 import {basename,dirname,join} from 'node:path';
 import {createDialogue} from '../../src/chat/dialogue.mjs';
 import {defaults} from '../../src/calls/call-options.mjs';
-import {tuningDefaults} from '../../src/calls/native-voice.mjs';
+import {makeVoice,tuningDefaults} from '../../src/calls/native-voice.mjs';
+import {nativeStudio} from '../../src/calls/native-studio.mjs';
 import {readSelected} from '../../src/desktop-import.mjs';
 import {initial} from '../../src/memory/memory.mjs';
 import {createSettings} from '../../src/server/settings.mjs';
@@ -18,7 +19,7 @@ const ticket='7'.repeat(48),localUrl='http://127.0.0.1:5200/#'+ticket,phoneUrl='
 const matrix=['010','101','010'];
 const stamp='8'.repeat(64);
 function sample(){
-  const stats={...defaults,chatSource:'api',callSource:'api',localAsr:false,webMode:'auto',searchEngine:'Exa',
+  const stats={...defaults,chatSource:'api',callSource:'api',localAsr:false,callAvailable:true,webMode:'auto',searchEngine:'Exa',
     qqTtsJa:'@call',qqTtsZh:'@call',qqVoice:true,qqVoiceLanguage:'ja',qqVoiceResident:true,qqVoiceCaption:true,
     multiReply:true,proactive:true,browsePreference:true,autoRecord:'off',cameraMode:'on',voiceChoice:'marin',
     rvcModel:'m1',rvcIndex:'none',rvcPitch:0,rvcIndexRate:0,biliEnabled:true,biliComments:false,
@@ -220,6 +221,102 @@ test('local tools use fixed message types, validate destinations and never pass 
   const sound=syntheticWav().toString('base64');
   service.command=async()=>({result:'ok',sound,duration:1,secret:'hidden-value'});
   assert.deepEqual(await run(id,'audition',{language:'ja',voiceId:'iro'}),{result:'ok',sound,duration:1});
+});
+
+test('project voices are linked and removed through the existing studio without network or project-ID disclosure',async t=>{
+  const {service,run,view,stats,menus}=sample();
+  let disk=initial(Date.now()),request=0;
+  const never=()=>assert.fail('no network, chat or audio requests permitted');
+  const bot=createDialogue({report:(_name,event)=>Object.assign(stats,event),ask:never,send:never,
+    voiceFactory:()=>({stop(){},phase:'idle'}),onNativeMenu:menu=>{menus.native=menu;},
+    openStorage:()=>({load:()=>structuredClone(disk),save:d=>{disk=structuredClone(d);}}),
+    recall:{mode:'fixture',prune(){},search:never}});
+  bot.localReady();
+  const studio=nativeStudio({dialogue:bot,calling:()=>false,previews:{busy:false,play:never,close(){}},
+    design:(spec,key,signal)=>makeVoice(spec,key,signal,never)});
+  t.after(()=>{studio.close();bot.disconnect();});
+  service.command=async(target,item)=>{
+    assert.equal(target,id);
+    assert.equal(item.type,'nativeVoice');
+    assert.ok(['link','remove'].includes(item.action));
+    const out=await studio.handle({...item,request:++request});
+    return {...out,record:disk.nativeLibrary?.[0],recovery:'voice_hidden000',file:'hidden-value'};
+  };
+  const action=params=>run(id,'nativeVoice',{confirmed:true,revision:view(id).revision,...params});
+  const first={action:'link',name:'  夜空  ',voiceId:'voice_123456789'};
+  const second={action:'link',name:'晨光',voiceId:'voice-QWERTY12345'};
+  const linked=await action(first);
+  assert.equal(linked.result,'ok');
+  const a=view(id).preferences.voiceChoice;
+  assert.match(a,/^v[a-f0-9]{16}$/);
+  assert.equal(disk.nativeLibrary[0].id,first.voiceId);
+  assert.deepEqual(linked.native.choices[0],{id:a,key:a,name:'夜空',group:'我的声线'});
+  assert.doesNotMatch(JSON.stringify([linked,view(id),view(id,phone)]),/voice[_-]|hidden-value|recovery/);
+  assert.equal((await action({...first,name:'改名'})).result,'duplicate');
+  assert.equal((await action({...second,name:'夜空'})).result,'duplicate');
+  assert.equal((await action(second)).result,'ok');
+  const b=view(id).preferences.voiceChoice;
+  assert.notEqual(a,b);
+  assert.equal((await action({action:'remove',choice:a})).result,'ok');
+  assert.equal(view(id).preferences.voiceChoice,b);
+  assert.equal((await action({action:'remove',choice:b})).result,'ok');
+  assert.equal(view(id).preferences.voiceChoice,'marin');
+  assert.deepEqual(disk.nativeLibrary,[]);
+});
+
+test('project voice editing is local, confirmed, current, idle and limited to an active native API route',async()=>{
+  const {service,run,view,status,stats,menus,commands}=sample();
+  const choice='v0123456789abcdef',raw='voice_123456789';
+  menus.native.choices.push({key:choice,name:'星空',group:'我的声线',id:raw},{key:raw,name:'bad key'},
+    {key:'sugar',name:'bad '+raw},{key:'frost',name:'C:\\private\\file'});
+  stats.voiceChoice=raw;
+  assert.doesNotMatch(JSON.stringify([view(id),view(id,phone)]),/voice_123456789|bad key|private/);
+  menus.native.choices[1].name='旧名称 '+raw;
+  assert.equal(view(id).native.choices.find(v=>v.id===choice).name,'项目声线 2');
+  assert.doesNotMatch(JSON.stringify([view(id),view(id,phone)]),/voice_123456789/);
+  menus.native.choices[1].name='星空';
+  stats.voiceChoice=choice;
+  const revision=view(id).revision;
+  const link={action:'link',revision,confirmed:true,name:'晨光',voiceId:raw};
+  const remove={action:'remove',revision,confirmed:true,choice};
+  for(const params of [link,remove]){
+    await assert.rejects(run(id,'nativeVoice',params,phone),forbidden);
+    await assert.rejects(run(id,'nativeVoice',{...params,revision:view('other').revision}),conflict);
+    await assert.rejects(run(id,'nativeVoice',{...params,confirmed:false}),invalid);
+    await assert.rejects(run(id,'nativeVoice',{...params,confirmed:undefined}),invalid);
+    await assert.rejects(run(id,'nativeVoice',{...params,prompt:'not allowed'}),invalid);
+    status.call=menus.connection={phase:'active'};
+    await assert.rejects(run(id,'nativeVoice',params),{code:'calling'});
+    status.call=menus.connection={phase:'idle'};
+  }
+  for(const patch of [{voiceId:'bad'},{voiceId:''},{name:''},{name:'C:\\private'},{name:raw},
+    {action:'preview'},{action:'detail'},{action:'create'},{action:'cancel'},{type:'call'}])
+    await assert.rejects(run(id,'nativeVoice',{...link,...patch}),invalid);
+  for(const key of [raw,'marin','silver','sugar','frost'])
+    await assert.rejects(run(id,'nativeVoice',{...remove,choice:key}),invalid);
+  await assert.rejects(run(id,'nativeVoice',{...remove,choice:'v1111111111111111'}),conflict);
+  for(const [obj,patch] of [[status,{offline:true}],[status,{running:false}],[stats,{callAvailable:false}],
+    [stats,{localAsr:true}],[stats,{callSource:'subscription'}],[stats,{callSource:'custom'}]]){
+    const original={...obj};
+    Object.assign(obj,patch);
+    for(const params of [link,remove])
+      await assert.rejects(run(id,'nativeVoice',{...params,revision:view(id).revision}),{code:'unavailable'});
+    Object.assign(obj,original);status.offline=false;
+  }
+  const stale=createSettings({service,profiles:{get:()=>({enabled:true,callSource:'subscription',hasOpenAI:true})}});
+  await assert.rejects(stale.run(id,'nativeVoice',{...link,revision:stale.view(id).revision}),{code:'unavailable'});
+  menus.native.choices[1].name='已变更';
+  await assert.rejects(run(id,'nativeVoice',remove),conflict);
+  assert.deepEqual(commands,[]);
+  const gate=Promise.withResolvers(),now=view(id).revision;
+  service.command=()=>gate.promise;
+  const pending=run(id,'nativeVoice',{...link,revision:now});
+  await assert.rejects(run(id,'nativeVoice',{...remove,revision:now}),{code:'busy'});
+  gate.resolve({result:'ok'});
+  await pending;
+  await assert.rejects(run(id,'nativeVoice',{...remove,revision:now}),conflict);
+  service.command=async()=>({result:'changed'});
+  await assert.rejects(run(id,'nativeVoice',{...remove,revision:view(id).revision}),conflict);
 });
 
 test('local forms reject stale revisions even when only the hidden tunnel token changed',async()=>{

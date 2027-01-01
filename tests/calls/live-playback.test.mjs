@@ -39,6 +39,33 @@ function fixture(t,direct,voice,options={}){
 
 for(const direct of [true,false]){
   const route=direct?'Live transcript':'local ASR';
+  test(route+' settles a final PCM receipt once, only after start and EOF',async t=>{
+    const eof=Promise.withResolvers();
+    const voice={capabilities:voiceCaps({streaming:true}),async *synthesize(){yield chunk;await eof.promise;yield done;}};
+    const {call,say,ack}=fixture(t,direct,voice);
+    const m=await say(1,question,answer);
+    const end=id=>call.control({action:'played',id},true);
+    assert.equal(m.type,'pcm');assert.equal(m.done,false);
+    assert.ok(ack(m,'began'));assert.ok(!end(m.id));
+    eof.resolve();await tick();
+    assert.ok(!end('stale'));assert.deepEqual(call.resume(),[]);
+    assert.ok(end(m.id));assert.ok(!end(m.id));assert.ok(!ack(m,'played'));
+    call.stop();assert.deepEqual(call.resume(),[{user:question,assistant:answer}]);
+  });
+
+  test(route+' ignores unstarted, retired and duplicate hangup IDs on whole clips',async t=>{
+    const voice={async speak(){return whole;},close(){}};
+    const {call,say,ack}=fixture(t,direct,voice,{sight:undefined,streaming:false});
+    const m=await say(1,question,answer);
+    const end=id=>call.control({action:'played',id},true);
+    assert.equal(m.type,'speak');
+    assert.ok(!end(m.id));assert.ok(ack(m,'began'));
+    const next=await say(3,interrupt,answer);
+    assert.ok(!end(m.id));assert.ok(ack(next,'began'));
+    assert.ok(end(next.id));assert.ok(!end(next.id));assert.ok(!ack(next,'played'));
+    call.stop();assert.deepEqual(call.resume(),[{user:interrupt,assistant:answer}]);
+  });
+
   test(route+' interrupts the second PCM phrase and only retains confirmed dialogue',async t=>{
     const tasks=[],late=Promise.withResolvers();
     let released=0;

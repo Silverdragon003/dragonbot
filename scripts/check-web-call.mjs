@@ -2,6 +2,7 @@
 // DRAGONBOT_PLAYWRIGHT at a local Playwright package if it is not installed
 // here. No user profile, microphone, camera, model, tunnel or QQ is needed.
 import assert from 'node:assert/strict';
+import {measurePlayback,repetitions} from './call-timing-fixture.mjs';
 import {callFixture,until,installSyntheticDevice,first,second,question,answer} from './call-fixture.mjs';
 import {existsSync,mkdtempSync,realpathSync,rmSync} from 'node:fs';
 import {createRequire} from 'node:module';
@@ -19,7 +20,9 @@ const browserPath=process.env.DRAGONBOT_BROWSER||[chromium.executablePath(),...[
 assert(browserPath,'Install a Chromium browser for Playwright');
 
 async function run(root){
-  const {service,portal,observed,origins,refused,vaults,rows}=await callFixture(root);
+  const timing=process.argv.includes('--timing');
+  assert(!timing||!process.argv.includes('--race'),'choose --timing or --race');
+  const {service,portal,observed,origins,refused,vaults,rows,syntheses}=await callFixture(root,{timing});
   let browser;
   try{
     assert.deepEqual((await service.startAll()).map(s=>s.phase),['running','running']);
@@ -30,6 +33,8 @@ async function run(root){
       '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
     const context=await browser.newContext({serviceWorkers:'block',viewport:{width:1440,height:900}});
     context.setDefaultTimeout(12000);
+    const pageErrors=[];
+    context.on('page',page=>page.on('pageerror',err=>pageErrors.push(String(err.stack||err.name).replace(/#[^\s"']+/g,'#[redacted]').replace(/\b[a-f0-9]{32,}\b/gi,'[redacted]').slice(0,450))));
     await context.route('**/*',route=>{
       if(origins.has(new URL(route.request().url()).origin))return route.continue();
       refused.push('unexpected browser destination');return route.abort();
@@ -65,11 +70,35 @@ async function run(root){
       const active=(await read(id,'settings')).call;
       assert.equal(active.phase,'active');assert.equal(active.localUrl,undefined);
       assert.equal((await read(other,'settings')).call.phase,prior);
-      const receipt=call.waitForResponse(response=>response.url().endsWith('/api/action')&&
-        response.request().postDataJSON().action==='played');
-      await call.evaluate(()=>window.callProbe.speak());
-      assert.equal((await (await receipt).json()).accepted,true);
-      await call.locator('#hangup').click();
+      const race=process.argv.includes('--race');
+      const played=req=>req.url().endsWith('/api/action')&&req.postDataJSON().action==='played';
+      let withheld,receipts=0;
+      if(timing)call.on('response',res=>{if(res.ok()&&played(res.request()))receipts++;});
+      if(race)await call.route('**/api/action',route=>{
+        if(!played(route.request()))return route.fallback();
+        if(withheld)return route.abort();
+        withheld=route; // Intentionally hold the final acknowledgement until /end.
+      });
+      const measure=timing&&!remember;
+      const receipt=measure?null:race?call.waitForRequest(played):call.waitForResponse(res=>played(res.request()));
+      if(!measure)await call.evaluate(()=>window.callProbe.speak());
+      if(measure){
+        const report=await measurePlayback(script=>call.evaluate(script),until,syntheses);
+        assert.equal(receipts,repetitions);
+        console.log(JSON.stringify({web:report}));
+        await call.locator('#hangup').click();
+      }else if(race){
+        const playedId=(await receipt).postDataJSON().id;
+        assert.ok(playedId);
+        const ended=call.waitForRequest(req=>req.url().endsWith('/api/end'));
+        await call.locator('#hangup').click();
+        assert.equal((await ended).postDataJSON().played,playedId);
+        await until(()=>service.status(id).call.phase==='ended','end before receipt');
+        await withheld.abort();
+      }else{
+        assert.equal((await (await receipt).json()).accepted,true);
+        await call.locator('#hangup').click();
+      }
       await call.locator('body[data-mode="ended"]').waitFor();
       assert.equal(await call.evaluate(()=>window.callProbe.track.readyState),'ended');
       await call.close();
@@ -77,7 +106,8 @@ async function run(root){
       await dial.waitFor();
       const saved=await read(id,'memory?section=turns');
       assert.deepEqual(saved.items,remember?[{id:'1',user:question,assistant:answer}]:[]);
-      assert.deepEqual(observed.slice(start),['opening','ready','connecting','active','asr','reply','speech','ended'].map(k=>[id,k]));
+      const turns=Array(measure?repetitions:1).fill(['asr','reply','speech']).flat();
+      assert.deepEqual(observed.slice(start),['opening','ready','connecting','active',...turns,'ended'].map(k=>[id,k]));
       await management.getByRole('button',{name:'记忆',exact:true}).click();
       await management.getByRole('button',{name:'近期对话',exact:true}).click();
       if(remember)await management.locator('.memory-row').filter({hasText:question}).filter({hasText:answer}).waitFor();
@@ -92,7 +122,9 @@ async function run(root){
     assert.deepEqual(vaults.get(first).load().turns,[{user:question,assistant:answer,source:'call'}]);
     assert.deepEqual(vaults.get(second).load().turns,[]);
     assert.deepEqual(refused,[]);
-    console.log('PASS '+basename(browserPath)+' × 2: management → invitation → synthetic microphone → encrypted audio → mock reply → played → hangup. Memory UI and vault: one saved turn, none with retention off.');
+    assert.deepEqual(pageErrors,[]);
+    const order=process.argv.includes('--race')?'withheld playback receipt → hangup with final receipt':'played → hangup';
+    console.log('PASS '+basename(browserPath)+' × 2: management → invitation → synthetic microphone → encrypted audio → mock reply → '+order+'. Memory UI and vault: one saved turn, none with retention off.');
   }finally{
     await browser?.close();
     await portal.close();

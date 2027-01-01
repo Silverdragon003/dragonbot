@@ -1,4 +1,4 @@
-import {existsSync} from 'node:fs';
+import {accessSync,constants,existsSync,statSync} from 'node:fs';
 import {isAbsolute, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
@@ -22,6 +22,27 @@ export const modelRoot = join(localRoot, 'models', 'bge-small-zh-v1.5');
 export const tunnelExe = join(localRoot, 'bin', 'cloudflared.exe');
 export const tunnelSha256 = '6957105acaf646bd45a85f651057bde93738a7124dc41d6324f8abfe530a7264';
 export const ffmpegSha256 = 'ed8f66cb877087a96f5bbb40a2944f0e764f2ad8870d5cb647360d912e62bc07';
+
+// Probe metadata only. A POSIX virtualenv normally symlinks its interpreter,
+// so invoke the path inside the environment, not the resolved system Python.
+export function executableFile(file){
+  if(typeof file!=='string'||!isAbsolute(file))return false;
+  try{
+    if(!statSync(file).isFile())return false;
+    if(process.platform!=='win32')accessSync(file,constants.X_OK);
+    return true;
+  }catch{return false;}
+}
+
+// Do not fall back to PATH, a shell, or the user's active Python environment.
+// A missing installation still has a deterministic path for diagnostics.
+export function voicePython(project,{rvc=false,platform=process.platform}={}){
+  if(platform==='win32')return rvc?join(project,'runtime','python.exe'):join(project,'.venv','Scripts','python.exe');
+  const roots=rvc?['.venv','venv','runtime']:['.venv','venv'];
+  const candidates=roots.flatMap(folder=>['python','python3'].map(name=>join(project,folder,'bin',name)));
+  return candidates.find(executableFile)??candidates[0];
+}
+
 // Only these pinned presets ship with DragonBot. Imported voices stay local.
 export const silverDragon = Object.freeze({
   asset:'assets/voices/iro.wav',size:1271118,

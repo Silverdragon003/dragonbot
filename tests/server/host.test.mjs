@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {tmpdir} from 'node:os';
 import {basename,dirname,join} from 'node:path';
-import {existsSync,mkdirSync,mkdtempSync,readFileSync,writeFileSync,realpathSync,rmSync} from 'node:fs';
+import {existsSync,mkdirSync,mkdtempSync,readFileSync,writeFileSync,realpathSync,readdirSync,renameSync,rmSync} from 'node:fs';
 import {randomBytes} from 'node:crypto';
 import {execFile,spawn} from 'node:child_process';
 import {promisify} from 'node:util';
@@ -11,8 +11,10 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {projectRoot} from '../../src/paths.mjs';
 import {createProtection} from '../../src/platform/protection.mjs';
 import {startHost,preview,transition} from '../../src/server/host.mjs';
-import {openProfiles} from '../../src/server/profiles.mjs';
+import {identityFile,openProfiles} from '../../src/server/profiles.mjs';
 import {sendControl} from '../../src/server/control.mjs';
+import {createLegacyReader} from '../../src/server/legacy-reader.mjs';
+import {stage,exported} from './fixture-legacy.mjs';
 
 function fixture(t,kind='separate'){
   const base=mkdtempSync(join(realpathSync.native(tmpdir()),'db3-host-'));
@@ -35,6 +37,148 @@ function fixture(t,kind='separate'){
   });
   return {root,app,env};
 }
+function isolated(t,kind='standard'){
+  const opts=fixture(t,kind),sealed=new Map();
+  // Opaque, temporary handles keep this test independent of the user's
+  // platform keystore. Only the real bridge workers see their synthetic key.
+  const protection={
+    seal(data){
+      const key=randomBytes(32);
+      sealed.set(key.toString('hex'),Buffer.from(data));
+      return key;
+    },
+    open:key=>Buffer.from(sealed.get(key.toString('hex')))
+  };
+  const acquire=async({root})=>({root,release(){}});
+  const none=()=>({state:'none'});
+  const legacyStartup=()=>({check:none,activate:none,restore:none});
+  return {...opts,protection,acquire,legacyStartup,legacyReader:()=>async()=>({ok:true}),confirm:true};
+}
+
+test('an external journal cannot initialize a replacement directory or authorize a different archive',async t=>{
+  const plan=isolated(t),{root}=plan,base=dirname(root);
+  const original=openProfiles({...plan,create:true}).list();
+  assert.equal(original.length,2);
+  await transition({...plan,action:'switch'});
+  const book=join(root,'companions.dpapi'),moved=join(base,'saved-book');
+  renameSync(book,moved);
+  const before=readdirSync(root);
+  await assert.rejects(startHost(plan),{code:'migration-profile'});
+  await assert.rejects(transition({...plan,action:'rollback'}),{code:'migration-profile'});
+  assert.deepEqual(readdirSync(root),before);
+  renameSync(moved,book);
+  const originalHome=join(base,'other');
+  mkdirSync(originalHome);
+  const relocated=join(originalHome,'AstraQQ');
+  renameSync(root,relocated);
+  mkdirSync(root);
+  await assert.rejects(startHost({...plan,acquire:()=>assert.fail('lock created in wrong directory')}),{code:'switchRequired'});
+  assert.deepEqual(readdirSync(root),[]);
+  // The user can explicitly select and verify the moved archive. Its new
+  // authorization cannot be silently reused at the old address.
+  const other={...plan,env:{...plan.env,LOCALAPPDATA:originalHome},root:relocated};
+  await assert.rejects(startHost(other),{code:'switchRequired'});
+  await transition({...other,action:'switch'});
+  const host=await startHost(other);
+  try{assert.deepEqual(host.status().companions.map(p=>p.id),original.map(p=>p.id));}
+  finally{await host.stop({force:true});}
+  writeFileSync(book,readFileSync(join(relocated,'companions.dpapi')));
+  writeFileSync(join(root,identityFile),readFileSync(join(relocated,identityFile)));
+  await assert.rejects(startHost(plan),{code:'migration-profile'});
+  assert.deepEqual(readdirSync(root).sort(),[identityFile,'companions.dpapi'].sort());
+});
+
+test('independent profiles can move but a missing previously used home is not recreated',async t=>{
+  const options=isolated(t,'separate');
+  const fresh=await startHost(options);
+  const ids=fresh.status().companions.map(p=>p.id);
+  await fresh.stop();
+  const base=dirname(options.root),root=join(base,'moved archive');
+  renameSync(options.root,root);
+  const reopened=await startHost({...options,root});
+  try{assert.deepEqual(reopened.status().companions.map(p=>p.id),ids);}
+  finally{await reopened.stop();}
+  const home=join(root,'companions',ids[1]);
+  renameSync(home,join(base,'waiting'));
+  await assert.rejects(startHost({...options,root}),{code:'migration-profile'});
+  assert(!existsSync(home));
+});
+
+test('a legacy single companion can create its first roster without ever falling back to a blank one',async t=>{
+  const plan=isolated(t),{root,protection}=plan;
+  mkdirSync(root);
+  const key=join(root,'memory-key.dpapi'),book=join(root,'companions.dpapi');
+  writeFileSync(key,protection.seal(randomBytes(32)));
+  const step=action=>transition({...plan,action});
+  await step('switch');
+  let host=await startHost(plan);
+  const saved=join(dirname(root),'book');
+  let single,added;
+  try{
+    assert.deepEqual(host.status().companions.map(p=>p.id),['astra']);
+    assert(!existsSync(book));
+    const a=host.profiles.get('astra');
+    host.profiles.save(a.id,{name:'Sol'},a.revision);
+    single=readFileSync(book);
+  }finally{await host.stop({force:true});}
+  renameSync(book,saved);
+  await assert.rejects(startHost(plan),{code:'migration-profile'});
+  renameSync(saved,book);
+  host=await startHost(plan);
+  try{
+    const a=host.profiles.get('astra');
+    assert.equal(a.name,'Sol');
+    host.profiles.save(a.id,{name:'Luna',enabled:false},a.revision);
+    added=host.profiles.add({name:'Sun',enabled:false});
+  }finally{await host.stop({force:true});}
+  renameSync(book,saved);
+  writeFileSync(book,single);
+  await assert.rejects(startHost(plan),{code:'migration-profile'});
+  renameSync(saved,book);
+  // Rewrapping a key, renaming a profile and disabling it are legitimate.
+  writeFileSync(key,protection.seal(protection.open(readFileSync(key))));
+  await assert.rejects(transition({...plan,action:'rollback',legacyReader:()=>async()=>({ok:false})}),
+    {code:'migration-legacy'});
+  host=await startHost(plan);
+  try{
+    assert.deepEqual(host.status().companions.map(p=>[p.id,p.name,p.enabled]),
+      [['astra','Luna',false],[added.id,'Sun',false]]);
+  }finally{await host.stop({force:true});}
+  await step('rollback');
+  await assert.rejects(startHost(plan),{code:'switchRequired'});
+  await step('switch');
+  host=await startHost(plan);
+  try{assert.equal(host.profiles.list().length,2);}
+  finally{await host.stop({force:true});}
+});
+test('losing ownership before control is published retires workers immediately',async t=>{
+  const options=fixture(t),started=Promise.withResolvers(),finish=Promise.withResolvers();
+  let lost,released=0,extensionClosed=false;
+  mkdirSync(options.root);
+  const opening=startHost({...options,acquire:async({root,onLost})=>{
+    lost=onLost;
+    return {root,release(){released++;}};
+  },extend:async api=>{
+    started.resolve(api);
+    await finish.promise;
+    return {close(){extensionClosed=true;}};
+  }});
+  const host=await Promise.race([started.promise,opening]);
+  try{
+    assert(host.service.list().every(s=>s.running));
+    lost();
+    assert(host.draining());
+    for(let i=0;i<200&&host.service.list().some(s=>s.running);i++)await delay(40);
+    assert(host.service.list().every(s=>!s.running));
+    assert.equal(released,0);
+  }finally{
+    finish.resolve();
+    await assert.rejects(opening,{code:'unsafe'});
+  }
+  assert.equal(extensionClosed,true);
+  assert.equal(released,1);
+  assert(!existsSync(join(options.root,'.dragonbot-control')));
+});
 test('CLI preview is read-only, start has no HTTP listener, status, stop, and exclusive ownership work across processes',async t=>{
   const {root,app,env}=fixture(t);
   const base=[join(projectRoot,'scripts','dragonbot.mjs')];
@@ -93,12 +237,27 @@ for(const kind of ['standard','portable'])test('real bridges on an isolated '+ki
     activate(){if(interrupted){interrupted=false;throw Error('interrupt');}return {state:owner='active'};},
     restore(){return {state:owner='legacy'};}
   });
-  const plan={...options,protection,acquire,legacyStartup};
+  const original={...options,protection,acquire,legacyStartup};
+  await assert.rejects(transition({...original,action:'rehearse'}),{code:'migration-legacy'});
+  // An optional clean baseline exercises real 2.x readback on the same
+  // round trip, including interruptions, without touching an installation.
+  if(exported)stage(options);
+  const read=exported?createLegacyReader({...options,kind,protection}):null;
+  const reads=[];
+  const plan={...original,legacyReader:ctx=>async copy=>{
+    assert.equal(ctx.app,app);
+    assert.notEqual(copy.root,root);
+    assert.ok(existsSync(join(copy.root,'companions.dpapi')));
+    reads.push(copy.root);
+    return read?read(copy):{ok:true};
+  }};
   assert.equal(preview(options).find(i=>i.explicit).kind,kind);
   await assert.rejects(startHost(plan),{code:'switchRequired'});
   await assert.rejects(transition({...plan,action:'switch'}),{code:'confirm'});
   const proof=await transition({...plan,action:'rehearse'});
   assert.equal(proof.verified,true);
+  assert.equal(proof.legacyReadback,true);
+  assert.equal(reads.length,1);
   assert.equal(proof.companions,2);
   assert.equal(owner,'legacy');
   assert.deepEqual(old,readFileSync(join(root,'companions.dpapi')));
@@ -122,6 +281,8 @@ for(const kind of ['standard','portable'])test('real bridges on an isolated '+ki
   assert.equal(owner,'legacy');
   assert.equal(readFileSync(join(app,'local','prompts','测试.md'),'utf8'),text);
   assert.equal((await transition({...plan,action:'rehearse'})).memories,1);
+  assert.equal(new Set(reads).size,5);
+  assert(reads.every(path=>!existsSync(path)));
   assert.deepEqual(old,readFileSync(join(root,'companions.dpapi')));
   assert.equal(held,false);
 });

@@ -185,7 +185,7 @@ export function createManagementHttp({request,assets=new Map(),events,remote,now
     }
   }
   function info({id,pending,csrf,grants,expiresAt}){
-    return {id,remote:phone,pending,csrf,grants,expiresAt};
+    return {protocol:1,id,remote:phone,pending,csrf,grants,expiresAt};
   }
   const server=createServer({headersTimeout:10000,requestTimeout:30000,maxHeaderSize:16384},
     (req,res)=>{void handle(req,res).catch(error=>fail(req,res,error));});

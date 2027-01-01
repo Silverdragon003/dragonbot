@@ -28,9 +28,12 @@ export function createPlayback(publish,control,{legacyClip=false}={}){
     }
     publish(packet);
   }
-  function receipt(event){
+  function receipt(event,ending=false){
     const part=current;
     if(!part||part.signal?.aborted||event?.id!==part.id)return;
+    // The optional final receipt never invokes the old listen-only client's
+    // unstarted-clip exception, even for a complete whole-file offer.
+    if(ending&&(event.action!=='played'||!part.started||!complete))return;
     if(event.action==='began'){
       if(part.started)return 'duplicate';
       part.started=true;

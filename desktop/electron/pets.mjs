@@ -73,7 +73,7 @@ export function createPets({electron,client,node,localRoot,hidden=false,notify=(
   }
   function attach(s,source,grant){
     const {id}=s.profile;
-    const surface=makeSurface({electron,entry:s.profile,url:source?.url,grant,hidden,index:s.index,locked:s.locked,
+    const surface=makeSurface({electron,entry:{...s.profile,options:current(s)},url:source?.url,grant,hidden,index:s.index,locked:s.locked,
       save:patch=>s.surface===surface?queue(s,patch):Promise.resolve(),onState:()=>{if(valid(s))changed();},
       onMenu:win=>{if(valid(s)&&s.surface===surface)electron.Menu.buildFromTemplate(menu(s)).popup({window:win});},
       onMissing:()=>{
@@ -125,8 +125,12 @@ export function createPets({electron,client,node,localRoot,hidden=false,notify=(
       s.failed=s.fallback=s.locked=false;
       if(!s.surface?.grant)release(s);
     }
-    if(!visible(s))release(s);
-    else if(s.surface?.grant&&!same(profile,s.surface.grant))release(s);
+    // Disabling a companion takes effect immediately for new calls and wake.
+    // The server lets the existing conversation finish before retiring its worker.
+    const grant=s.surface?.grant;
+    const finishing=grant&&!profile.enabled&&profile.options.show&&!paused&&healthy&&valid(s)&&
+      ['connecting','active'].includes(profile.call.phase);
+    if((grant&&!same(profile,grant))||(!visible(s)&&!finishing))release(s);
     else if(s.surface&&(old.revision!==profile.revision||old.name!==profile.name))s.surface.update(current(s));
     ensure(s);
   }
@@ -188,7 +192,7 @@ export function createPets({electron,client,node,localRoot,hidden=false,notify=(
   }
   function schedule(s){
     clearTimeout(s.timer);
-    if(!s.saving)s.timer=setTimeout(()=>void flush(s).catch(e=>notify(e.code)),175);
+    if(!s.saving&&!s.opening)s.timer=setTimeout(()=>void flush(s).catch(e=>notify(e.code)),175);
   }
   function queue(s,patch){
     if(!valid(s))return Promise.reject(fault('stale'));
@@ -198,6 +202,9 @@ export function createPets({electron,client,node,localRoot,hidden=false,notify=(
     return Promise.resolve();
   }
   async function flush(s){
+    // Moving an idle pet while its call is being prepared must not race the
+    // reservation's revision check, or silently lose the drag on shutdown.
+    if(s.pending&&s.opening)await s.opening.promise;
     if(s.saving)await s.saving;
     if(!s.pending||!valid(s))return;
     clearTimeout(s.timer);
@@ -212,12 +219,13 @@ export function createPets({electron,client,node,localRoot,hidden=false,notify=(
     requireState(!automatic||p.options.listen&&p.asr&&!hidden&&canListen(s),'forbidden');
     requireState(!rows().some(c=>busy(c)&&(c.call.desktop||automatic))&&![...slots.values()].some(t=>t.opening),'busy');
     const grant={id,owner:randomUUID(),wake:automatic,run:p.run};
-    version++;s.opening=grant;sync();changed();
+    const opening=Promise.withResolvers();
+    version++;s.opening=opening;sync();changed();
     const idle=s.surface;
     try{
       if(automatic)idle.command('wake');
       const connection=await client.send({action:'desktop-call',...grant,revision:p.revision});
-      requireState(visible(s)&&!paused&&!grant.cancelled&&s.profile.run===grant.run&&connection.run===grant.run&&
+      requireState(visible(s)&&!paused&&!opening.cancelled&&s.profile.run===grant.run&&connection.run===grant.run&&
         connection.owner===grant.owner&&(!automatic||canListen(s)&&s.surface===idle&&s.profile.options.listen&&s.profile.options.word===p.options.word),'stale');
       version++;
       release(s);s.failed=false;s.locked=false;
@@ -230,8 +238,11 @@ export function createPets({electron,client,node,localRoot,hidden=false,notify=(
       await finish(grant);
       throw error;
     }finally{
-      version++;s.opening=null;
-      if(valid(s)){ensure(s);sync();changed();void refresh().catch(()=>{});}
+      version++;s.opening=null;opening.resolve();
+      if(valid(s)){
+        if(s.pending)schedule(s);
+        ensure(s);sync();changed();void refresh().catch(()=>{});
+      }
     }
   }
   function menu(s){
@@ -268,8 +279,10 @@ export function createPets({electron,client,node,localRoot,hidden=false,notify=(
   }
   function inspect(id){
     const s=get(id),{options,revision,callAvailable,asr}=s.profile;
+    const listening=canListen(s)&&s.profile.ready&&callAvailable&&asr;
     return {options,revision,callAvailable,asr,locked:!!s.surface?.locked,
-      missing:s.fallback===true,failed:!!s.failed,microphone:options.listen?microphone:{phase:'off'},
+      missing:s.fallback===true,failed:!!s.failed,
+      microphone:!options.listen?{phase:'off'}:listening?microphone:{phase:'paused'},
       busy:!!(s.opening||s.saving||s.pending||busy(s.profile)||s.surface?.grant)};
   }
   async function handle(input,confirm){
@@ -297,7 +310,9 @@ export function createPets({electron,client,node,localRoot,hidden=false,notify=(
   }
   async function close(){
     clearInterval(clock);
-    paused=true;sync();
+    // Closing a still-loading call window settles its navigation. Do it
+    // before waiting for a drag queued behind that same launch.
+    suspend(true);
     await Promise.allSettled([...slots.values()].map(flush));
     closed=true;version++;
     for(const s of slots.values()){clearTimeout(s.timer);release(s);}

@@ -8,6 +8,7 @@ import {fault} from '../src/server/worker.mjs';
 const help=[
   'DragonBot 3.0 预览版 · 默认不联网，不替换 Windows 面板',
   '  node scripts/dragonbot.mjs preview [--root 绝对路径] [--app 原版目录]',
+  '  node scripts/dragonbot.mjs init-key --root 空档案路径（仅 Linux/macOS，需设 DRAGONBOT_MASTER_KEY_FILE）',
   '  node scripts/dragonbot.mjs start --root 独立数据目录 [--online] [--no-bili]',
   '  node scripts/dragonbot.mjs status|stop --root 数据目录',
   '  node scripts/dragonbot.mjs web|web-off --root 数据目录',
@@ -24,9 +25,15 @@ const hints={
   buildRequired:'请先构建 3.0 面板。运行 npm ci --prefix web/manage --ignore-scripts 和 node web/manage/build.mjs。',
   path:'请提供数据目录的绝对路径。',invalid:'参数不正确。运行 help 查看用法。',confirm:'请先阅读切换说明，再用 --confirm 明确确认。',
   busy:'后台或数据目录正忙。请先保存编辑，结束通话或正常退出旧版。',calling:'请先结束通话。',offline:'没有找到可用的后台。',
-  locked:'不能解密或验证原有档案，未覆盖数据。',unsafe:'未能确认独占或路径安全，请检查后台、更新器和数据目录。',
-  app:'请用 --app 指定原版安装根目录，便携版请指定包内的 app 目录。',switchRequired:'旧档需先完成切换。请先运行 rehearse 并阅读切换指南。',
+  locked:process.platform==='win32'?'不能解密或验证原有档案，未覆盖数据。':'档案无法解密。请检查 DRAGONBOT_MASTER_KEY_FILE、32 字节密钥及 0600 权限。',unsafe:'未能确认独占或路径安全，请检查后台、更新器和数据目录。',
+  app:'请用 --app 指定原版安装根目录，便携版请指定包内的 app 目录。',switchRequired:'未确认已接管这个档案。请先核对数据目录和切换记录，再按切换指南演练。',
   notLegacy:'请选择已存在的正确档案，独立档案不需要切换。',noSwitch:'没有对应的切换记录。',
+  keyExists:'密钥文件已存在，未覆盖。请使用原密钥。',windowsKey:'Windows 使用当前用户的 DPAPI，不需要单独生成主密钥。',
+  'migration-profile':'这份档案与已接管的伙伴记录不符。请核对数据目录、伙伴册和切换记录，保留现有文件。',
+  'migration-legacy':'请检查 --app 指向的完整安装目录。支持 v2.3.0 发布版或 214e5a4 基线的原版读档文件。',
+  'migration-legacy-read':'副本未通过原版读回检查，未切换。请检查原安装和数据兼容性。',
+  'migration-pending-invalid':'旧版无法恢复部分挂断整理任务。请先在当前版本处理完，再重试。',
+  'migration-verifier':'副本无法通过离线读写检查，请检查旧版环境和档案。',
   'migration-pending':'还有挂断后待整理的通话。确认交还 2.x 后，用 recover --confirm --handoff 继续，或用 cancel --confirm 取消。',
   'migration-interrupted':'有未完成的切换，请用 recover --confirm 继续，或在启用前用 cancel --confirm 取消。',
   'startup-conflict':'开机入口已变化或归属不明，未覆盖。'
@@ -47,7 +54,13 @@ export async function run(args,{print=value=>console.log(typeof value==='string'
   if(positionals.length>1||app!==undefined&&!isAbsolute(app)||root!==undefined&&!isAbsolute(root))throw fault('path');
   const options={root,app,online,action,confirm,handoff,plugins:{bilibili:!values['no-bili']}};
   if(action==='preview')return print(preview(options));
-  identify(options);
+  const location=identify(options);
+  if(action==='init-key'){
+    if(location.kind!=='separate'||location.marked)throw fault('locked');
+    const {initializeMasterKey}=await import('../src/platform/protection.mjs');
+    initializeMasterKey({root:location.root});
+    return print('已生成独立主密钥。请将它与档案分开备份，丢失后不能恢复记忆。');
+  }
   if(['rehearse','switch','rollback','recover','cancel'].includes(action))return print(await transition(options));
   if(['status','stop','start-companion','stop-companion'].includes(action))
     return print(await sendControl({root},{action,id}));
@@ -96,11 +109,20 @@ export async function run(args,{print=value=>console.log(typeof value==='string'
     };
   })});
   let closing=false;
-  async function shutdown(){
+  async function shutdown(signal){
     if(closing)return;
     closing=true;
     try{await host.stop({wait:15000});}
-    catch(error){closing=false;console.error(errorText(error));}
+    catch(error){
+      // A service manager can kill the entire container after its deadline.
+      // Give workers a chance to release ownership on SIGTERM. Interactive
+      // Ctrl+C and the normal stop command still respect a busy companion.
+      console.error(errorText(error));
+      if(signal==='SIGTERM'){
+        try{await host.stop({force:true});return;}catch(e){console.error(errorText(e));}
+      }
+      closing=false;
+    }
   }
   process.on('SIGINT',shutdown).on('SIGTERM',shutdown);
   try{

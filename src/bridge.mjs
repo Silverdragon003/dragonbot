@@ -95,7 +95,7 @@ async function bind(){
     onFailure:()=>emit('badScan')
   },{displayQrCodeToConsole:false});
 }
-function startProfile(login){
+function startProfile(login,rehearsal=false){
   let scope,calls,qqVoice;
   const exa=createExa();
   const discovery=registerBili&&(context=>registerBili({
@@ -145,7 +145,7 @@ function startProfile(login){
   voiceReplies=createVoiceReplies({upload:(target,clip)=>qqVoice.uploadQQVoice(bot,target,clip),
     speech:speech?options=>speech({...options,call:false}):undefined,
     onPhase:phase=>emit('qqSpeech',{phase})});
-  const dialogue=createDialogue({discovery,scheduler,voiceReplies,rvc,canConvert,captionModels,contextPolicy:contextPolicy(companion,subscriptionCatalog),ttsVoices:ttsOptions,voiceChanges,
+  const dialogue=createDialogue({rehearsal,discovery,scheduler,voiceReplies,rvc,canConvert,captionModels,contextPolicy:contextPolicy(companion,subscriptionCatalog),ttsVoices:ttsOptions,voiceChanges,
     onNativeMenu:menu=>emit('nativeMenu',menu),
     owner:login?.userOpenid,recall,silverVoice:readSilver(folder),frostVoice:readFrost(folder),sugarVoice:readSugar(folder),
     voiceFactory:offlineOnly||!key&&companion.callSource==='api'?undefined:hooks=>calls=createCalls({
@@ -449,10 +449,11 @@ async function processLine(line){
     }
   }
   if(closing)return;
+  const rehearsal=!!managedRoot&&offlineOnly&&config.rehearsal===true;
   if(config.scan===true){
     try{await bind();}catch{emit('badScan');}
-  }else if(!login)startProfile(null);
-  else if(login.appId&&(offlineOnly||login.appSecret)&&login.userOpenid)startProfile(login);
+  }else if(!login)startProfile(null,rehearsal);
+  else if(login.appId&&(offlineOnly||login.appSecret)&&login.userOpenid)startProfile(login,rehearsal);
   else emit('badVault');
 }
 input.on('close',()=>{if(!closing){closing=true;finish();}});

@@ -10,6 +10,25 @@ import {openPrivateJson} from '../memory/vault.mjs';
 const volatile=new Set(['.dragonbot-control','.dragonbot-v3.lock','status.json',
   'pet-call-cache','preview-cache','preview-lifecycle.jsonl']);
 const kinds=new Set(['standard','portable','separate']);
+const MiB=1024*1024;
+// Only known user overrides. Do not walk the engine, browser or model trees,
+// follow paths from config.json, or back up arbitrary local recordings.
+const avatars='local/avatar/characters/';
+const references='local/tts/references/';
+const overlays=new Map([
+  ['local/config.json',4*MiB],['local/assets/astra-ns.jpg',32*MiB],
+  ['local/node-path.txt',4096],['local/codex-route.txt',4096],['local/codex-ssh.txt',4096],
+  ['local/avatar/silver-v1/decisions.enabled',8],['local/avatar/whale-v1/decisions.enabled',8],
+  [avatars+'characters.json',16*MiB]
+]);
+const bundle=name=>/^[a-f0-9]{64}\.bin$/.test(name);
+const voice=id=>typeof id==='string'&&/^[a-z][a-z0-9_-]{0,30}$/.test(id)&&!/^(con|prn|aux|nul|com\d|lpt\d)$/.test(id);
+function overlayLimit(name){
+  if(overlays.has(name))return overlays.get(name);
+  if(name.startsWith(avatars)&&bundle(name.slice(avatars.length)))return 128*MiB;
+  if(name.startsWith(references)&&name.endsWith('.wav')&&voice(name.slice(references.length,-4)))return 32*MiB;
+  return 0;
+}
 const digest=bytes=>createHash('sha256').update(bytes).digest();
 const optional=file=>lstatSync(file,{throwIfNoEntry:false});
 export function check(ok,code='migration-integrity'){
@@ -54,9 +73,61 @@ function fileStat(file){
 // All archive paths are relative to this fresh directory. No filename from
 // another installation can choose an output path or an existing destination.
 function safeName(name){
-  check(typeof name==='string'&&/^(data|local\/prompts)\//.test(name)&&
+  check(typeof name==='string'&&(/^(data|local\/prompts)\//.test(name)||overlayLimit(name))&&
     name.split('/').every(s=>s&&s!=='.'&&s!=='..'&&!/[\\:\0]/.test(s)),'migration-path');
   return name;
+}
+function collectOverlays(localRoot,rows){
+  function localDirectory(parts){
+    let base=localRoot;
+    for(const part of parts){
+      base=join(base,part);
+      const stat=optional(base);
+      if(!stat)return;
+      check(stat.isDirectory(),'migration-file');
+    }
+    return base;
+  }
+  function add(path){
+    const parts=path.split('/').slice(1),name=parts.pop(),dir=localDirectory(parts);
+    if(!dir)return;
+    const file=join(dir,name),stat=optional(file);
+    if(!stat)return;
+    const limit=overlayLimit(path);
+    check(stat.isFile()&&stat.nlink===1,'migration-file');
+    check(limit&&stat.size<=limit,'migration-size');
+    rows.push({path,size:stat.size,file});
+  }
+  for(const path of overlays.keys())add(path);
+  const dir=localDirectory(['avatar','characters']);
+  if(dir){
+    const names=readdirSync(dir).filter(bundle).sort();
+    check(names.length<=64,'migration-size');
+    for(const name of names)add(avatars+name);
+  }
+  const config=rows.find(row=>row.path==='local/config.json');
+  if(!config)return;
+  // Legacy WAVs are opt-in, by ID, under the standard relative home only.
+  // A custom external home remains a setting, never an input directory.
+  const raw=Buffer.alloc(config.size);
+  let offset=0,value;
+  try{
+    fileDigest(config.file,chunk=>{
+      check(offset+chunk.length<=raw.length,'migration-changed');
+      offset+=chunk.copy(raw,offset);
+    });
+    check(offset===config.size,'migration-changed');
+    try{value=JSON.parse(raw.toString('utf8').replace(/^\uFEFF/,''));}catch{return;}
+  }finally{raw.fill(0);}
+  if(!value||value.ttsHome!==undefined&&(typeof value.ttsHome!=='string'||
+      relative(join(localRoot,'tts'),resolve(localRoot,value.ttsHome))))return;
+  const pinned=sha=>typeof sha==='string'&&/^[a-f0-9]{64}$/i.test(sha);
+  const ids=new Set(pinned(value.referenceSha256)?['iro']:[]);
+  if(Array.isArray(value.referenceVoices)){
+    check(value.referenceVoices.length<=32,'migration-size');
+    for(const ref of value.referenceVoices)if(voice(ref?.id)&&pinned(ref.sha256))ids.add(ref.id);
+  }
+  for(const id of [...ids].sort())add(references+id+'.wav');
 }
 export function inventory({root,localRoot}){
   const rows=[];
@@ -76,7 +147,11 @@ export function inventory({root,localRoot}){
     }
   }
   scan(root,'data');
-  if(localRoot&&optional(join(localRoot,'prompts')))scan(join(localRoot,'prompts'),'local/prompts');
+  if(localRoot&&optional(localRoot)){
+    check(optional(localRoot).isDirectory(),'migration-path');
+    if(optional(join(localRoot,'prompts')))scan(join(localRoot,'prompts'),'local/prompts');
+    collectOverlays(localRoot,rows);
+  }
   return rows;
 }
 
@@ -100,15 +175,19 @@ export function fileDigest(file,consume){
   }finally{buf.fill(0);closeSync(fd);}
 }
 function transform(input,output,cipher){
-  const fd=openSync(output,'wx',0o600);
+  const fd=output===null?null:openSync(output,'wx',0o600);
   const hash=createHash('sha256');
-  const write=bytes=>{hash.update(bytes);writeFileSync(fd,bytes);bytes.fill(0);};
+  let size=0;
+  const write=bytes=>{
+    try{hash.update(bytes);size+=bytes.length;if(fd!==null)writeFileSync(fd,bytes);}
+    finally{bytes.fill(0);}
+  };
   try{
     const original=fileDigest(input,chunk=>write(cipher.update(chunk)));
     write(cipher.final());
-    fsyncSync(fd);
-    return {original,written:hash.digest('hex')};
-  }finally{closeSync(fd);}
+    if(fd!==null)fsyncSync(fd);
+    return {original,written:hash.digest('hex'),size};
+  }finally{if(fd!==null)closeSync(fd);}
 }
 const aad=(id,index,row)=>Buffer.from(JSON.stringify(['DragonBot/backup/v1',id,index,row.path,row.size]));
 const indexId=id=>digest('DragonBot/backup/index/v1/'+id);
@@ -188,13 +267,18 @@ export async function isolatedCopy(loc,snapshot,work){
       for(const [i,row] of index.entries.entries()){
         const path=join(tmp,safeName(row.path));
         check(!outside(tmp,path)&&!optional(path),'migration-path');
-        mkdirSync(dirname(path),{recursive:true,mode:0o700});
+        // Keep file names and data in the same v1 encrypted format. A
+        // rehearsal must validate overrides without exposing private WAVs or
+        // host paths in the disposable worker's executable configuration.
+        const limit=overlayLimit(row.path);
+        if(limit)check(!row.dir&&row.size<=limit,'migration-size');
+        else mkdirSync(dirname(path),{recursive:true,mode:0o700});
         if(row.dir){mkdirSync(path,{mode:0o700});continue;}
         const decipher=createDecipheriv('aes-256-gcm',key,Buffer.from(row.iv,'hex'));
         decipher.setAAD(aad(index.id,i,row));
         decipher.setAuthTag(Buffer.from(row.tag,'hex'));
-        const {original,written}=transform(part(snapshot,i),path,decipher);
-        check(original===row.sealed&&written===row.sha256&&fileStat(path).size===row.size);
+        const {original,written,size}=transform(part(snapshot,i),limit?null:path,decipher);
+        check(original===row.sealed&&written===row.sha256&&size===row.size&&(limit||fileStat(path).size===row.size));
       }
       return index.entries;
     });

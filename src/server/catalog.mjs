@@ -1,10 +1,35 @@
 import {execFile} from 'node:child_process';
-import {join} from 'node:path';
+import {isAbsolute,join} from 'node:path';
 import {projectRoot} from '../paths.mjs';
 import {modelId,endpointOf} from '../companion.mjs';
 import {validWindow,subscriptionEfforts} from '../subscription/options.mjs';
+import {codexHost} from '../subscription/codex.mjs';
+import {defaultServices} from '../subscription/proxy.mjs';
+import {readProxy} from '../subscription/proxy-settings.mjs';
 import {looksSecret} from '../memory/guards.mjs';
 import {childEnvironment,fault} from './worker.mjs';
+
+// Describe the next connection, never a login or reachability test. The
+// management process need not share the worker's data root or environment.
+// Keep destinations, proxy addresses and raw settings out of the response.
+export function modelConnection(host){
+  let subscription='invalid',proxy={mode:'invalid',services:[]};
+  if(!isAbsolute(host.root??'')||!isAbsolute(host.localRoot??''))return {subscription,proxy};
+  const env=childEnvironment(host);
+  // A Windows child receives the first case-insensitive match in key order.
+  if(process.platform==='win32'){
+    const key=Object.keys(env).sort().find(k=>/^ASTRA_CODEX_ROUTE$/i.test(k));
+    if(key)env.ASTRA_CODEX_ROUTE=env[key];
+  }
+  try{subscription=codexHost(env.ASTRA_QQ_LOCAL,env)?'ssh':'local';}catch{}
+  try{
+    const {mode,services=defaultServices}=readProxy(env.DRAGONBOT_MANAGED_ROOT);
+    // Remote Codex runs on the selected SSH host, without local proxy settings.
+    proxy={mode,services:mode==='off'?[]:Object.keys(defaultServices).filter(key=>
+      services[key]&&(key!=='subscription'||subscription==='local'))};
+  }catch{}
+  return {subscription,proxy};
+}
 
 // Reuse the 2.x catalogue helper so CLI discovery, model filtering, per-host
 // proxy selection, redirect policy and the network timeouts stay identical.

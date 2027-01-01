@@ -23,7 +23,7 @@ for(const name of Object.keys(env))if(/_API_KEY$|^ASTRA_|^DRAGONBOT_|NODE_OPTION
 Object.assign(env,{DRAGONBOT_MASTER_KEY_FILE:master,LOCALAPPDATA:dir});
 mkdirSync(join(app,'local'),{recursive:true});
 writeFileSync(master,randomBytes(32),{mode:0o600});
-let browser,host,page;
+let browser,host,page,holdSave;
 const issues=[],outgoing=[],errors=[];
 const button=(name,context=page)=>context.getByRole('button',{name,exact:true});
 const label=(text,context=page)=>context.getByLabel(text,{exact:true});
@@ -46,8 +46,12 @@ async function openPage(){
   p.on('response',res=>{
     if(res.status()>=400)errors.push([res.status(),new URL(res.url()).pathname]);
   });
-  await p.route('**/*',route=>{
+  await p.route('**/*',async route=>{
     const u=new URL(route.request().url());
+    if(holdSave&&u.origin===origin&&route.request().method()==='PATCH'&&u.pathname==='/v1/companions/astra'){
+      holdSave.started.resolve();
+      await holdSave.resume.promise;
+    }
     if(u.origin===origin||u.protocol==='blob:')return route.continue();
     outgoing.push(u.protocol);return route.abort();
   });
@@ -72,8 +76,15 @@ try{
   await tab('伙伴管理');
   await click('角色资料');
   await label('问候语').fill('今天去看海吧。');
-  await click('保存并应用');
+  holdSave={started:Promise.withResolvers(),resume:Promise.withResolvers()};
+  try{
+    await click('保存并应用');
+    const timer=setTimeout(()=>holdSave?.started.reject(Error('Profile PATCH was not sent')),8000);
+    try{await holdSave.started.promise;}finally{clearTimeout(timer);}
+    assert(await label('问候语').isDisabled(),'The in-flight request must not silently drop later edits.');
+  }finally{holdSave.resume.resolve();holdSave=null;}
   await shown(page.getByRole('status'));
+  assert(await label('问候语').isEnabled());
   await verify('02-profile');
   await click('模型与密钥');
   await verify('03-models');
@@ -95,6 +106,7 @@ try{
   await shown(button('核对最新资料'));
   await click('保存并应用');
   await shown(page.locator('.toast.err'));
+  assert(await label('问候语').isEnabled());
   assert.equal(await label('问候语').inputValue(),'我的本地草稿');
   await click('核对最新资料');
   await click('保留我的修改，其他项用最新值');
@@ -128,6 +140,7 @@ try{
   await shown(page.locator('.empty'));
   await tab('通话中心');
   await shown(page.locator('.call-card'));
+  for(const lang of ['中文声线','日语声线'])assert.match(await label(lang).locator('option:checked').textContent(),/声线|未选择/);
   await verify('05-call');
   await page.getByRole('button',{name:/编辑声线/}).click();
   await shown(page.locator('.voice-editor'));

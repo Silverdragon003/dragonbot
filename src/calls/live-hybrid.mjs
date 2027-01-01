@@ -542,20 +542,21 @@ export function conversation({voice,delegate,signal,language='ja',streaming=fals
       failTurn(stage==='voice'?speechIssue(error):replyIssue(error));
     }
   }
-  function finishReply(pair,line){
+  function finishReply(pair,line,ending=false){
     if(pair)unanswered='';
     if(pair&&validTurn(pair)){
       history.push(pair);
       timeline?.push(pair);
       if(!timeline&&!remember&&history.length>6)history.shift();
     }
+    if(ending)return;
     if(line)sight?.speech('assistant',line);
     turn=null;
     const follow=gate.atBoundary();
     if(follow)acceptSpeech(follow);
     else publish({type:'idle'});
   }
-  function control(d){
+  function control(d,ending=false){
     if(ended||!d)return false;
     if(d.action==='topic')return offerTopic(d);
     if(d.action==='skipTopic'){
@@ -577,9 +578,14 @@ export function conversation({voice,delegate,signal,language='ja',streaming=fals
       resetThread?.({finishTurn:!!(turn&&(!fragments.length||staged?.advance))});
       return true;
     }
-    const staged=playback.current,action=playback.receipt(d);
+    const staged=playback.current,action=playback.receipt(d,ending);
     if(!action)return false;
     if(action==='duplicate')return true;
+    if(ending){
+      // A streamed head has no pair until the whole reply has been heard.
+      finishReply(staged.pair,null,true);
+      return true;
+    }
     if(action==='began'){
       faces?.cancel('input');
       if(topic){

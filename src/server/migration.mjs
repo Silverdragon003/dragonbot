@@ -3,7 +3,7 @@ import {lstatSync,readFileSync,renameSync,unlinkSync,writeFileSync} from 'node:f
 import {join,posix} from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
 import {openPrivateJson} from '../memory/vault.mjs';
-import {openProfiles} from './profiles.mjs';
+import {adoptProfiles,identityFile,openProfiles} from './profiles.mjs';
 import {capture,check,checkSnapshot,ensureBackup,fileDigest,inventory,isolatedCopy,locations} from './migration-snapshot.mjs';
 
 const hash=value=>createHash('sha256').update(value).digest();
@@ -44,14 +44,19 @@ function inspectCopy({root,localRoot},{protection,kind}){
   const wrapped=files.filter(row=>!row.dir&&legacy.test(row.path)&&row.path.endsWith('.dpapi'));
   const input=wrapped.map(row=>readFileSync(row.file));
   const decoded=protection.openMany?protection.openMany(input):input.map(b=>protection.open(b));
-  let memories=0,pendingCalls=0;
+  let memories=0,pendingCalls=0,owner;
   try{
     check(decoded.length===wrapped.length,'locked');
     const keys=new Map(),cache=new Map();
     for(const [i,{path}] of wrapped.entries()){
       const bytes=decoded[i];
       cache.set(hash(input[i]).toString('hex'),bytes);
-      if(path.endsWith('/memory-key.dpapi')){
+      if(path==='data/'+identityFile){
+        const value=decode(bytes);
+        check(record(value)&&typeof value.owner==='string'&&value.owner,'migration-profile');
+        owner=value.owner;
+        byPath.set(path,value);
+      }else if(path.endsWith('/memory-key.dpapi')){
         check(bytes.length===32,'locked');
         keys.set(path,bytes);byPath.set(path,hash(bytes).toString('hex'));
       }else if(/\/(?:companions|qq|deepseek|voice-usage|desktop-pets)\.dpapi$/.test(path)){
@@ -67,7 +72,7 @@ function inspectCopy({root,localRoot},{protection,kind}){
       check(bytes,'locked');
       return Buffer.from(bytes);
     }};
-    const profiles=openProfiles({root,localRoot,env:{},portable:kind==='portable',protection:cached}).list();
+    const profiles=openProfiles({root,localRoot,env:{},portable:kind==='portable',protection:cached,owner}).list();
     check(profiles.length>0,'migration-empty');
     for(const row of files){
       if(byPath.has(row.path))continue;
@@ -110,7 +115,10 @@ export async function rehearse(options){
       const before=inspectCopy(copy,loc);
       let result;
       try{result=await options.verify({...copy});}
-      catch{check(false,'migration-verifier');}
+      catch(error){
+        const allowed=['migration-legacy','migration-legacy-read','migration-pending-invalid'];
+        check(false,allowed.includes(error?.code)?error.code:'migration-verifier');
+      }
       check(result!==false&&result?.ok!==false,'migration-verifier');
       compare(before,inspectCopy(copy,loc));
       const files=entries.filter(row=>!row.dir);
@@ -128,8 +136,8 @@ const unfinished=row=>row&&['locked','verified','activating'].includes(row.phase
 const opposite=to=>to==='3.0'?'2.x':'3.0';
 const expose=row=>{
   if(!row)return null;
-  const {id,from,to,phase,startedAt,updatedAt,snapshot,pendingCalls,handoffPending}=row;
-  return {id,from,to,phase,startedAt,updatedAt,snapshot,pendingCalls,handoffPending};
+  const {id,from,to,phase,startedAt,updatedAt,snapshot,pendingCalls,handoffPending,archiveId}=row;
+  return {id,from,to,phase,startedAt,updatedAt,snapshot,pendingCalls,handoffPending,archiveId};
 };
 function permission({authorized,locked,previousStopped,idle}={}){
   check(authorized===true,'migration-authorization');
@@ -176,8 +184,14 @@ export function openSwitchJournal(options){
     check(!unfinished(old),'migration-interrupted');
     const {to}=opts;
     check(['2.x','3.0'].includes(to)&&(!old||(old.phase==='complete'?old.to:old.from)!==to),'migration-direction');
+    if(to==='2.x')checkArchive(old);
     return persist({version:1,id:randomUUID(),scope,localRoot:loc.localRoot,to,
+      ...(to==='2.x'?{archiveId:old.archiveId}:{}),
       from:opposite(to),phase:'locked',startedAt:Date.now()});
+  }
+  function checkArchive(row){
+    check(row?.archiveId,'migration-profile');
+    openProfiles({...loc,portable:loc.kind==='portable',env:{},owner:row.archiveId});
   }
   function current(id,recover=false){
     const row=read();
@@ -199,11 +213,18 @@ export function openSwitchJournal(options){
         row.handoffPending=true;
       }
     }
+    if(phase==='complete'&&row.to==='3.0'){
+      // Rehearsal never blesses a directory. Issue a new identity only on
+      // explicit activation, after the old shell's entry has been handed over.
+      adoptProfiles(loc,row.id);
+      row.archiveId=row.id;
+    }
     return persist({...row,phase});
   }
   function resume(id,opts){
     permission(opts);
     const row=current(id,true);
+    if(row.from==='3.0')checkArchive(row);
     return persist(row); // New lease invalidates any stale host instance.
   }
   function cancel(id){

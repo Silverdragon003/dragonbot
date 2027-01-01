@@ -1,5 +1,6 @@
 // Deterministic fixtures shared by the Web and Electron smoke tests.
 import assert from 'node:assert/strict';
+import {timingVoice} from './call-timing-fixture.mjs';
 import {randomBytes} from 'node:crypto';
 import {mkdirSync} from 'node:fs';
 import {join} from 'node:path';
@@ -19,6 +20,9 @@ function silence(){
 // Runs before any page script. There is no underlying getUserMedia call.
 // Feed one generated pulse into the unmodified local-mic.js segmenter.
 function installSyntheticDevice(){
+  // Chromium may run a context init script twice for a new popup.
+  // Keep the very first synthetic source and its counters in that document.
+  if(window.callProbe?.source===navigator.mediaDevices&&window.callProbe?.source)return;
   const probe=window.callProbe={opens:0};
   Object.defineProperty(navigator,'mediaDevices',{value:{
     async getUserMedia({audio,video}){
@@ -36,6 +40,7 @@ function installSyntheticDevice(){
       return sink.stream;
     }
   }});
+  probe.source=navigator.mediaDevices;
 }
 
 async function until(ready,label){
@@ -47,7 +52,7 @@ async function until(ready,label){
   throw Error('timeout: '+label);
 }
 
-async function callFixture(root,{desktopPort=0,avatar=()=>null}={}){
+async function callFixture(root,{desktopPort=0,avatar=()=>null,timing=false}={}){
   const localRoot=join(root,'local');
   mkdirSync(localRoot);
   process.env.DRAGONBOT_MANAGED_ROOT=root;
@@ -61,7 +66,7 @@ async function callFixture(root,{desktopPort=0,avatar=()=>null}={}){
     chatSource:'api',callSource:'api',auxSource:'api',localAsr:true,revision:'synthetic',qqBound:false}));
   const profiles={list:()=>rows,get:id=>rows.find(r=>r.id===id)??assert.fail('unexpected profile'),
     worker:id=>({profile:profiles.get(id),openaiKey:'synthetic-no-provider'})};
-  const listeners=new Set(),emotes=[],observed=[],origins=new Set(),vaults=new Map(),refused=[];
+  const listeners=new Set(),emotes=[],observed=[],syntheses=[],origins=new Set(),vaults=new Map(),refused=[];
   const events={subscribe(fn){listeners.add(fn);return ()=>listeners.delete(fn);},
     emit(event){for(const fn of listeners)fn(event);}};
   function forbid(){refused.push('unexpected service');throw Error('external service forbidden');}
@@ -75,10 +80,11 @@ async function callFixture(root,{desktopPort=0,avatar=()=>null}={}){
     vaults.set(id,vault);
     const exit=Promise.withResolvers();
     const ttsVoices=[{id:'whale',name:'测试配音',language:'zh',ttsModels:{zh:'breeze-int4'}}];
+    const measure=timing&&id===second;
     let caller;
     const voiceFactory=hooks=>createCalls({...hooks,desktopPort,companionName:name,
       localAsr:true,localService:'api',prewarm:true,
-      callTuning:()=>({...hooks.callTuning(),callSound:'zh',asrPauseMs:200,topicsEnabled:false}),
+      callTuning:()=>({...hooks.callTuning(),callSound:'zh',asrPauseMs:measure?600:200,topicsEnabled:false,...(measure?{callTiming:true,audioStreaming:true}:{})}),
       artwork:()=>null,avatar:()=>avatar(id),available:l=>l==='zh',canRecognize:()=>true,converterAvailable:()=>false,
       provider:forbid,expose:forbid,verify:forbid,describe:forbid,translate:forbid,
       async judge(choices,text){
@@ -88,13 +94,13 @@ async function callFixture(root,{desktopPort=0,avatar=()=>null}={}){
       },
       recognizer:()=>({ready:Promise.resolve(),close(){},async recognize(pcm){
         assert(pcm.length>6400&&pcm.some(v=>v!==0));
-        observed.push([id,'asr']);return question;
+        observed.push([id,'asr']);if(measure)await delay(40);return question;
       }}),
       async delegate(input){
         assert.equal(input.question,question);
-        observed.push([id,'reply']);return {out:answer,tone:'warm'};
+        observed.push([id,'reply']);if(measure)await delay(100);return {out:answer,tone:'warm'};
       },
-      speech:()=>({ready:Promise.resolve(),close(){},async speak(line){
+      speech:()=>measure?timingVoice(answer,()=>observed.push([id,'speech']),syntheses):({ready:Promise.resolve(),close(){},async speak(line){
         assert.equal(line,answer);
         observed.push([id,'speech']);return silence();
       }}),
@@ -127,6 +133,6 @@ async function callFixture(root,{desktopPort=0,avatar=()=>null}={}){
   const service=createSupervisor({profiles,root,localRoot,bridge,speech:forbid,onChange:events.emit});
   const host={root,localRoot,profiles,service,events,desktopOpening:new Map(),offline:false,draining:()=>false};
   const portal=createPortal(host);
-  return {host,service,portal,observed,origins,refused,vaults,rows,emotes};
+  return {host,service,portal,observed,origins,refused,vaults,rows,emotes,syntheses};
 }
 export {callFixture,until,installSyntheticDevice,first,second,question,answer};

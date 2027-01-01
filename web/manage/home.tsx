@@ -1,5 +1,5 @@
 import {ArrowUpRight,AudioLines,BookHeart,Boxes,Brain,ChartNoAxesColumn,ChevronRight,Clapperboard,Cloud,KeyRound,MessageCircle,MessagesSquare,Phone,Settings2,Smartphone,Sparkles,Video} from 'lucide-react';
-import {labels,type Provider} from './api';
+import {hostLabel,labels,type Provider} from './api';
 import {Badge,Card,fmt,Heading,LinkRow,useBoard,whale,type Tab} from './shared';
 
 function Sky({sea}:{sea:boolean}){
@@ -75,7 +75,7 @@ export function Home(){
       <Card title="连接与组件">
         <LinkRow icon={MessageCircle} title="QQ 私聊" desc={c.qqBound?(c.qqPaused?'已暂停':s.qqState==='online'?'已在线':'已绑定'):'可选，未绑定也可以通话'} onClick={action('qq')}/>
         {roster.plugins?.includes('bilibili')&&<LinkRow icon={Clapperboard} title="B 站" desc={s.biliEnabled==null?'未加载插件':s.biliEnabled?'已开启浏览':'已关闭浏览'} onClick={action('bili')}/>}
-        <LinkRow icon={Boxes} title="本地组件" desc="检查语音、形象与向量记忆" onClick={action('components')}/>
+        <LinkRow icon={Boxes} title="本地组件" desc={hostLabel(roster.capabilities)+' · 检查语音、记忆与设备要求'} onClick={action('components')}/>
       </Card>
     </div>:<Card title="我的权限">
       <LinkRow icon={Smartphone} title={c.name} desc={me.grants[c.id].map(g=>({read:'查看状态',edit:'编辑设置',memory:'管理记忆',call:'手机通话'})[g]).join(' · ')}/>

@@ -46,3 +46,62 @@ jobs:
       - name: Check the voice import button with real mouse input
         if: ${{ !cancelled() && steps.node.outcome == 'success' }}
         run: npm run test:mouse
+
+  preview:
+    name: 3.0 preview (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-2025]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24.x'
+          package-manager-cache: false
+      - name: Check source files and compile the management UI
+        run: |
+          node scripts/source.mjs
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm ci --prefix web/manage --ignore-scripts --no-audit --no-fund
+          npm run check --prefix web/manage
+          node web/manage/build.mjs
+      - name: Run host, platform and desktop tests
+        if: runner.os != 'Windows'
+        run: node --test --test-concurrency=1 "tests/server/*.test.mjs" "tests/desktop/*.test.mjs" "tests/platform/*.test.mjs"
+      - name: Run the extracted backend with a disposable account
+        run: |
+          node scripts/preview-package.mjs server dist/backend --extract
+          node scripts/preview-package.mjs desktop dist/client --extract
+          cd dist/backend/DragonBot-*-server
+          npm ci --ignore-scripts --no-audit --no-fund
+          node scripts/check-headless.mjs
+      - name: Build and verify the isolated Linux image
+        if: runner.os == 'Linux'
+        run: |
+          node scripts/preview-package.mjs container dist/image
+          docker build -t dragonbot:check dist/image
+          docker run --rm --read-only --network none --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,mode=1777,size=96m --entrypoint node dragonbot:check scripts/check-headless.mjs
+      - name: Install pinned Electron only for the desktop checks
+        run: |
+          cd dist/client/DragonBot-*-desktop
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm ci --prefix desktop/electron --ignore-scripts --no-audit --no-fund
+          npm run runtime --prefix desktop/electron
+      - name: Exercise sandboxed windows with virtual media
+        run: |
+          cd dist/client/DragonBot-*-desktop
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            xvfb-run -a node scripts/check-desktop-media.mjs
+            xvfb-run -a node scripts/check-desktop.mjs
+          else
+            node scripts/check-desktop-media.mjs
+            node scripts/check-desktop.mjs
+          fi

@@ -18,6 +18,12 @@ function worker(t,streaming=true,breezeEmotion=false,drainOnCancel=false,interru
   const reply=packet=>child.stdout.write(JSON.stringify(packet)+'\n');
   // Pretend the Breeze installation exists, but intercept the spawn itself.
   const exists=t.mock.method(fs,'existsSync',()=>true);
+  // Interpreter discovery also requires a real executable. Redirect just
+  // those metadata probes, not checkpoint sizes or reference audio.
+  const executable=path=>/[\\/]python(?:3|\.exe)?$/.test(path)?process.execPath:path;
+  const {statSync,accessSync}=fs;
+  const stat=t.mock.method(fs,'statSync',(path,...args)=>statSync(executable(path),...args));
+  const access=t.mock.method(fs,'accessSync',(path,...args)=>accessSync(executable(path),...args));
   const spawn=t.mock.method(cp,'spawn',()=>child);
   syncBuiltinESMExports();
   let voice;
@@ -27,7 +33,10 @@ function worker(t,streaming=true,breezeEmotion=false,drainOnCancel=false,interru
     assert.equal(env.USERNAME,'DragonBot');
     assert.ok(!env.OPENAI_API_KEY&&!env.DEEPSEEK_API_KEY&&!env.CODEX_API_KEY);
   }
-  finally{exists.mock.restore();spawn.mock.restore();syncBuiltinESMExports();}
+  finally{
+    for(const probe of [exists,stat,access,spawn])probe.mock.restore();
+    syncBuiltinESMExports();
+  }
   t.after(()=>voice.close());
   const init=sent.shift();
   assert.ok(init.refText);

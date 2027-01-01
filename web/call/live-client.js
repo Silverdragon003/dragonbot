@@ -727,6 +727,7 @@ function stopReply(keepCaption=false){
   window.AstraTiming?.cancel();
   actor?.phase('stop');
   if(!keepCaption)pendingCaptionId='';
+  if(!keepCaption&&playingId===finalPlayed)finalPlayed='';
   if(pcmPlayer){
     lastPcmId=playingId;pcmPlayer.close();pcmPlayer=null;localAudio=null;
   }
@@ -741,6 +742,15 @@ function stopReply(keepCaption=false){
     localAudio=null;
   }
   show('play',false);
+}
+// An unload beacon can overtake both the played POST and its retries. Keep
+// only the ID that actually drained, including while waiting for began.
+let finalPlayed='';
+function confirmPlayed(id){
+  const own=serial;
+  void action({action:'played',id}).then(result=>{
+    if(result&&own===serial&&finalPlayed===id)finalPlayed='';
+  });
 }
 // The local Japanese voice can start before its Chinese caption is ready.
 // A normal playback end keeps the ID until the caption or the next turn.
@@ -800,6 +810,7 @@ async function speakLocal(m){
     localAudio.connect(ctx.destination);recorder?.tap(localAudio);observeVoice(localAudio);
     node.onended=async()=>{
       if(!valid())return;
+      finalPlayed=m.id;
       node.disconnect();
       if(wholeClip){
         wholeClip.node=null;localAudio.disconnect();localAudio=null;
@@ -812,7 +823,7 @@ async function speakLocal(m){
       }
       playingId='';localAudio=null;voiceStatus('');topics.finished();
       actor?.phase('stop');
-      void action({action:'played',id:m.id});
+      confirmPlayed(m.id);
     };
     node.start();liveCue=null;topics.speaking();
     if(localAsr&&m.captionPending&&!m.zh)pendingCaptionId=m.id;
@@ -877,12 +888,14 @@ function receivePcm(m,own){
       },
       async finished(stats){
         // Serialized acknowledgements matter on short clips and slow tunnels.
+        if(!current())return;
+        finalPlayed=m.id;
         const ack=await began;
         if(!current()||!ack?.accepted)return;
         pcmBufferMs=stats.targetMs;
         console.debug('Local PCM',stats);
         stopReply(true);voiceStatus('');topics.finished();
-        void action({action:'played',id:m.id});
+        confirmPlayed(m.id);
       }
     });
     localAudio=pcmPlayer.bus;recorder?.tap(localAudio);observeVoice(localAudio);
@@ -1095,12 +1108,16 @@ function cancelInvite(){
 }
 function notifyStop(){
   if(!redeemed||!control)return;
-  const body=JSON.stringify({control});
+  const body=JSON.stringify({control,...(finalPlayed?{played:finalPlayed}:{})});
   control='';
+  const send=()=>fetch('/api/end',{method:'POST',headers:{'Content-Type':'application/json'},body,keepalive:true}).catch(()=>{});
+  // A pet host destroys the renderer and ends its grant on 'ended'. Let
+  // loopback collect the last receipt first, without holding any devices.
+  if(finalPlayed&&window.AstraPet)return Promise.race([send(),new Promise(resolve=>setTimeout(resolve,500))]);
   try{
     if(navigator.sendBeacon?.('/api/end',new Blob([body],{type:'application/json'})))return;
   }catch{}
-  fetch('/api/end',{method:'POST',headers:{'Content-Type':'application/json'},body,keepalive:true}).catch(()=>{});
+  void send();
 }
 function release(){
   window.AstraTiming?.finish();
@@ -1114,7 +1131,7 @@ function release(){
   vcLoading=null;vcPub='';nativeTrack=null;nativeLevel=0;releaseLevel();
   if(vcStream){vcStream.close();vcStream=null;localAudio=null;}
   joinWithVideo=false;stopCamera('',true);cameraSlot=null;stopReply();relayKey=null;rx=0;lastHeard=acceptedEnd=-1;phaseHint='';
-  lastPcmId='';pcmBufferMs=230;
+  lastPcmId=finalPlayed='';pcmBufferMs=230;
   clearTimeout(timeout);clearTimeout(beatTimer);cancelAnimationFrame(raf);
   localStream?.getTracks().forEach(t=>t.stop());localStream=null;
   if(events)events.onmessage=events.onclose=null;
@@ -1137,9 +1154,10 @@ function endCall(msg='通话已结束',notify=true){
 }
 function finish(msg='通话已结束',hint=fallback,notify=true,completed=false){
   if(mode()==='ended')return;
+  let settling;
   if(notify){
     if(desktop&&!redeemed)cancelInvite();
-    else notifyStop();
+    else settling=notifyStop();
   }
   clearInterval(countdown);
   const duration=started?Math.max(1000,Date.now()-started):0;
@@ -1147,7 +1165,8 @@ function finish(msg='通话已结束',hint=fallback,notify=true,completed=false)
   actor?.close();actor=null;
   say('advice',hint);setMode('ended',msg);
   if(duration){say('clockText',stamp(duration));show('clockBox',true);}
-  window.AstraPet?.state(completed?'ended':'error');
+  const done=()=>window.AstraPet?.state(completed?'ended':'error');
+  if(settling)void settling.then(done);else done();
 }
 function tick(){
   const t=Date.now();

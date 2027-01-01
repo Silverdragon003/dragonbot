@@ -83,6 +83,49 @@ test('a repeatedly crashing worker is paused, late packets never change the new 
   assert.equal(service.menus(first).connection.localUrl,'current');
   assert.doesNotMatch(JSON.stringify(service.status(first)),/current|matrix/);
 });
+test('an unconfigured OpenAI call route does not pause an independent QQ chat route',async t=>{
+  for(const [chatSource,callSource,auxSource,deepKey,online] of [
+    ['custom','api',undefined,false,true], // Old local model, before explicit auxiliary routes.
+    ['subscription','api','api',false,true],
+    ['deepseek','api','deepseek',true,true],
+    ['deepseek','api','deepseek',false,false],
+    ['subscription','api','deepseek',false,false],
+    ['api','api','subscription',false,false],
+    ['api','subscription','subscription',false,false]
+  ])await t.test([chatSource,callSource,auxSource,deepKey?'key':'no key'].join('/'),async t=>{
+    const opts=fixture(t),loaded=[];
+    opts.profiles.worker=(id,{offline})=>{
+      loaded.push(offline);
+      return {
+        profile:{...opts.profiles.get(id),chatSource,callSource,auxSource},
+        login:{paused:offline,...(!offline?{appSecret:'fake-login'}:{})},
+        ...(!offline&&deepKey?{deepseekKey:'fake-ds'}:{})
+      };
+    };
+    let stats;
+    const service=createSupervisor({...opts,offline:false,bridge:(_opts,config,observe)=>{
+      assert.equal(config.offlineOnly,!online);
+      assert.equal(config.login.paused,!online);
+      assert.equal(config.login.appSecret,online?'fake-login':undefined);
+      assert.equal(config.deepseekKey,online&&deepKey?'fake-ds':undefined);
+      assert.equal(!!config.speechSession,online);
+      stats=observe;
+      const done=Promise.withResolvers();
+      return {ready:Promise.resolve(),exit:done.promise,end:async()=>done.resolve(),
+        request:async()=>({result:'ok'})};
+    }});
+    t.after(()=>service.close({force:true}));
+    const state=await service.start(first);
+    assert.deepEqual(loaded,online?[false]:[false,true]);
+    assert.equal(state.issue,online?undefined:'noKey');
+    assert.equal(state.offline,!online);
+    if(online){
+      stats({qqState:'online',calls:0,callAvailable:false});
+      assert.equal(service.status(first).stats.callAvailable,false);
+      assert.equal((await service.command(first,{type:'qqConnection',action:'pause'})).result,'ok');
+    }else await assert.rejects(service.command(first,{type:'qqConnection',action:'resume'}),{code:'unavailable'});
+  });
+});
 test('busy veto, secret filtering and absence of credentials fail closed',async t=>{
   const opts=fixture(t);
   const env=childEnvironment({...opts,env:{OPENAI_API_KEY:'x',DEEPSEEK_API_KEY:'y',CODEX_API_KEY:'z',
@@ -106,4 +149,79 @@ test('busy veto, secret filtering and absence of credentials fail closed',async 
   assert.equal(service.status(first).running,true);
   isBusy=false;
   await service.close();
+});
+
+test('a busy grace period and a last-moment veto leave both companions available',async t=>{
+  const ended=[];
+  let busy='activity';
+  const service=createSupervisor({...fixture(t),bridge:(_,{profile})=>{
+    const done=Promise.withResolvers();
+    return {ready:Promise.resolve(),exit:done.promise,
+      end:async()=>{ended.push(profile.id);done.resolve();},
+      request:async({type})=>({result:profile.id===second&&busy===type?'calling':'idle'})};
+  }});
+  t.after(()=>service.close({force:true}));
+  await service.startAll();
+  const original=service.list().map(s=>s.run);
+  await assert.rejects(service.close({wait:25}),{code:'calling'});
+  assert.deepEqual(ended,[]);
+  assert.deepEqual(service.list().map(s=>s.run),original);
+  busy='retire';
+  await assert.rejects(service.close(),{code:'calling'});
+  assert.deepEqual(ended,[first]);
+  assert.notEqual(service.status(first).run,original[0]);
+  assert.equal(service.status(second).run,original[1]);
+  assert(service.list().every(s=>s.phase==='running'));
+  busy='activity';
+  setTimeout(()=>{busy=false;},25);
+  await service.close({wait:1500});
+  assert.deepEqual(ended,[first,first,second]);
+});
+
+test('lost ownership supersedes a stuck retire and ignores its late veto',async t=>{
+  const entered=Promise.withResolvers(),reply=Promise.withResolvers(),ended=[];
+  const service=createSupervisor({...fixture(t),bridge:(_,{profile})=>{
+    const exited=Promise.withResolvers();
+    return {ready:Promise.resolve(),exit:exited.promise,
+      request(){entered.resolve();return reply.promise;},
+      end(){ended.push(profile.id);exited.resolve();return exited.promise;}};
+  }});
+  await service.startAll();
+  const ordinary=service.stop(first);
+  await entered.promise;
+  // The retire reply might never arrive. A forced end cannot rely on it.
+  await Promise.all([service.close({force:true}),service.close({force:true}),ordinary]);
+  assert.deepEqual(ended.sort(),[first,second].sort());
+  reply.resolve({result:'calling'});
+  await delay(0);
+  assert(service.list().every(s=>!s.running&&s.phase==='stopped'));
+  assert.throws(()=>service.start(first),{code:'closed'});
+});
+
+test('a normal close cannot restore retired peers after forced shutdown',async t=>{
+  const closing=Promise.withResolvers(),ack=Promise.withResolvers(),starts=[],ends=[];
+  const service=createSupervisor({...fixture(t),bridge:(_,{profile:{id}})=>{
+    starts.push(id);
+    const exited=Promise.withResolvers();
+    return {ready:Promise.resolve(),exit:exited.promise,
+      request:async({type})=>({result:type==='retire'&&id===second?'calling':'idle'}),
+      async end(){
+        ends.push(id);
+        if(id===first){closing.resolve();await ack.promise;}
+        exited.resolve();
+      }};
+  }});
+  await service.startAll();
+  const ordinary=service.close();
+  await closing.promise;
+  // The second partner has already refused graceful retirement. Let
+  // the first one finish only after both have been asked to stop.
+  await delay(0);
+  const forced=service.close({force:true});
+  ack.resolve();
+  await Promise.all([ordinary,forced]);
+  assert.deepEqual(starts,[first,second]);
+  assert.deepEqual(ends,[first,second]);
+  assert(service.list().every(s=>!s.running));
+  assert.throws(()=>service.start(second),{code:'closed'});
 });

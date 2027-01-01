@@ -40,7 +40,10 @@ async function start(){
   app.on('second-instance',()=>void desktop?.showPanel().catch(()=>{}));
   app.on('activate',()=>void desktop?.showPanel().catch(()=>{}));
   await app.whenReady();
-  Menu.setApplicationMenu(null);
+  // Preserve native editing shortcuts and the application menu on macOS.
+  Menu.setApplicationMenu(process.platform==='darwin'?Menu.buildFromTemplate([
+    {role:'appMenu'},{role:'editMenu'},{role:'windowMenu'}
+  ]):null);
   session.defaultSession.setPermissionRequestHandler((_wc,_type,respond)=>respond(false));
   session.defaultSession.setPermissionCheckHandler(()=>false);
   if(!options.root){

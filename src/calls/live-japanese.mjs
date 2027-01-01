@@ -321,10 +321,10 @@ export function liveConversation({voice,signal,translate,language='ja',streaming
     rendering=next;
     render(next).catch(error=>{next.failed=speechIssue(error);}).finally(()=>{rendering=null;pump();});
   }
-  function control(d){
+  function control(d,ending=false){
     const first=queue[0];
     if(ended||!first||playback.current!==first)return false;
-    const action=playback.receipt(d);
+    const action=playback.receipt(d,ending);
     if(!action)return false;
     if(action==='duplicate')return true;
     if(action==='began'){
@@ -354,6 +354,7 @@ export function liveConversation({voice,signal,translate,language='ja',streaming
     }
     // A late translation may still update the visible line after playback.
     first.clip=null;
+    if(ending)return true;
     if(!queue.length&&!pending){
       const follow=gate.atBoundary();
       if(follow){acceptSpeech(follow);return true;}

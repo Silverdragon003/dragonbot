@@ -4,7 +4,7 @@ import {join, resolve} from 'node:path';
 import {breezeDirectory,hasIrodoriFiles,ttsAdapters} from './tts-adapters.mjs';
 export {hasIrodoriFiles} from './tts-adapters.mjs';
 import {isBreeze,ttsSettings} from './tts-models.mjs';
-import {localRoot,projectRoot,silverDragon,blueWhale} from '../paths.mjs';
+import {executableFile,localRoot,projectRoot,silverDragon,blueWhale} from '../paths.mjs';
 
 // Exports often include bracketed names, spaces and epoch suffixes. Accept
 // basenames only and use the same rules for discovery, config and launch.
@@ -17,7 +17,7 @@ export function validRvcFile(file,ext){
 
 // Only local configuration can point to a Python runtime. No path is taken
 // from QQ, a model response or an HTTP request. Relative paths start at local/.
-export function readVoicePaths(root = localRoot) {
+export function readVoicePaths(root = localRoot,{requireRvcHome=false}={}) {
   let config = {};
   try {
     config = JSON.parse(readFileSync(join(root, 'config.json'), 'utf8').replace(/^\uFEFF/, ''));
@@ -71,7 +71,7 @@ export function readVoicePaths(root = localRoot) {
     ...(config.breezeInt4Home?{breezeInt4Home:resolve(root,config.breezeInt4Home)}:{}),
     breezeStreaming: config.breezeStreaming === undefined || config.breezeStreaming === true,
     ...(config.breezeEmotion===true?{breezeEmotion:true}:{}),
-    rvcHome: resolve(root, config.rvcHome ?? 'rvc'),
+    rvcHome: requireRvcHome&&!config.rvcHome?'':resolve(root, config.rvcHome ?? 'rvc'),
     referenceSha256: sha.toLowerCase(),
     ...(referenceVoices.length ? {referenceVoices} : {}),
     rvcWeights: weights,
@@ -79,7 +79,9 @@ export function readVoicePaths(root = localRoot) {
     ...('rvcIndexRate' in config ? {rvcIndexRate:config.rvcIndexRate} : {})
   };
 }
-export const voicePaths = Object.freeze(readVoicePaths());
+// A POSIX venv needs the selected RVC source directory on the Python import
+// path. Never opt an unconfigured local/rvc checkout into that role.
+export const voicePaths = Object.freeze(readVoicePaths(localRoot,{requireRvcHome:process.platform!=='win32'}));
 let library;
 export function installReferenceLibrary(next){
   if(library)throw Error('library already active');
@@ -88,7 +90,7 @@ export function installReferenceLibrary(next){
 
 function programs(paths){
   // An isolated test or portable voice library must not inherit global TTS.
-  return paths.ttsHome===voicePaths.ttsHome?process.env.LOCALAPPDATA:undefined;
+  return process.platform==='win32'&&paths.ttsHome===voicePaths.ttsHome?process.env.LOCALAPPDATA:undefined;
 }
 export function breezeHome(paths=voicePaths,local=programs(paths)){
   return breezeDirectory(paths,local);
@@ -102,7 +104,7 @@ export function speechRunner(model,paths){
 export function hasEngine(model,paths=voicePaths){
   if(!paths.ttsHome||!Object.hasOwn(ttsAdapters,model))return false;
   const {entry,exe,home}=speechRunner(model,paths);
-  return existsSync(entry)&&existsSync(exe)&&ttsAdapters[model].installed(home);
+  return existsSync(entry)&&executableFile(exe)&&ttsAdapters[model].installed(home);
 }
 export function modelAvailability(paths=voicePaths){
   return Object.fromEntries(Object.keys(ttsAdapters).map(name=>[name,hasEngine(name,paths)]));

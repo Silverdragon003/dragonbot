@@ -89,11 +89,12 @@ export function LinkRow({icon:Icon,title,desc,onClick,extra}:{icon:LucideIcon,ti
   const inner=<><span className="tile"><Icon/></span><span className="row-info"><b>{title}</b>{desc&&<small>{desc}</small>}</span>{extra}{onClick&&<ChevronRight className="chev"/>}</>;
   return onClick?<button className="link-row" onClick={onClick}>{inner}</button>:<div className="link-row">{inner}</div>;
 }
-export function Modal({title,children,close,wide=false}:{title:string,children:ReactNode,close:()=>void,wide?:boolean}){
+export function Modal({title,children,close,wide=false,busy}:{title:string,children:ReactNode,close:()=>void,wide?:boolean,busy?:boolean}){
   const dialog=useRef<HTMLDialogElement>(null);
   useEffect(()=>{const el=dialog.current!;el.showModal();return ()=>el.close();},[]);
-  return <dialog className={wide?'wide':''} ref={dialog} onCancel={e=>{e.preventDefault();close();}} aria-label={title}>
-    <div className="dialog-head"><h2>{title}</h2><button className="icon" aria-label="关闭" onClick={close}><X/></button></div>{children}
+  return <dialog className={wide?'wide':''} ref={dialog} onCancel={e=>{e.preventDefault();if(!busy)close();}} aria-label={title} aria-busy={busy}>
+    <div className="dialog-head"><h2>{title}</h2><button className="icon" aria-label="关闭" disabled={busy} onClick={close}><X/></button></div>
+    {busy===undefined?children:<fieldset className="form-fields" disabled={busy}>{children}</fieldset>}
   </dialog>;
 }
 export function QR({matrix}:{matrix:string[]}){

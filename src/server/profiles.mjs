@@ -204,7 +204,7 @@ function errorBoundary(fn){
   return (...args)=>{
     try{return fn(...args);}
     catch(e){
-      if(['invalid','conflict','locked','missing','duplicateBot'].includes(e?.code))fail(e.code);
+      if(['invalid','conflict','locked','missing','duplicateBot','migration-profile'].includes(e?.code))fail(e.code);
       fail('locked');
     }
   };
@@ -215,10 +215,35 @@ function validateLogin(login,verified){
      (verified||login.userOpenid)&&!(typeof login.userOpenid==='string'&&/^[A-Za-z0-9_-]{1,256}$/.test(login.userOpenid)))fail('invalid');
 }
 
+// A path can later refer to a different directory. Bind the host's protected
+// journal to a separate protected record in the adopted archive. Remember the
+// IDs and which homes have been provisioned, never mutable keys or vaults.
+export const identityFile='.dragonbot-profiles.dpapi';
+function identityRecord(root,owner,book,ids,previous){
+  const homes=ids.slice(1).filter(id=>directory(profileDir(root,id)));
+  if(!ids.length||previous&&((previous.book&&!book)||previous.ids.some(id=>!ids.includes(id))||
+      previous.homes.some(id=>!homes.includes(id))))fail('migration-profile');
+  return {version:1,owner,book,ids:[...ids],homes};
+}
+function validIdentity(record){
+  return record?.version===1&&typeof record.owner==='string'&&!!record.owner&&
+    typeof record.book==='boolean'&&Array.isArray(record.ids)&&record.ids[0]===primary&&
+    Array.isArray(record.homes)&&record.homes.every(id=>record.ids.includes(id)&&id!==primary)&&
+    record.ids.slice(1).every(id=>typeof id==='string'&&/^[a-f0-9]{32}$/.test(id));
+}
+export function adoptProfiles({root,localRoot,kind,protection},owner){
+  const store=files(protection),file=join(root,identityFile);
+  const [previous]=store.json([file]);
+  if(previous&&!validIdentity(previous))fail('migration-profile');
+  const profiles=openProfiles({root,localRoot,portable:kind==='portable',protection,env:{}});
+  const ids=profiles.list().map(p=>p.id);
+  store.write(file,identityRecord(root,owner,!!stat(join(root,'companions.dpapi')),ids,previous));
+}
+
 // The supervisor owns exclusive access for create:true. Preview never opens
 // the chat vault, creates a profile, scans QQ, or provisions memory keys.
 export function openProfiles({root,localRoot,env=process.env,create=false,protection=createProtection({root,env}),
-    portable=!!portableRoot||basename(root)==='用户数据'}){
+    portable=!!portableRoot||basename(root)==='用户数据',owner}){
   if(!isAbsolute(root)||localRoot&&!isAbsolute(localRoot)||typeof create!=='boolean')fail('invalid');
   root=resolve(root);
   const base=defaults(portable),bookFile=join(root,'companions.dpapi'),store=files(protection);
@@ -231,13 +256,24 @@ export function openProfiles({root,localRoot,env=process.env,create=false,protec
     return folder;
   };
   const loginFile=(id,make=false)=>join(home(id,make),'qq.dpapi');
-  let loaded=false;
+  const identity=join(root,identityFile);
+  let loaded=false,identified=false;
   function snapshot(){
     const present=directory(root);
-    let [raw]=store.json([bookFile]);
+    let [raw,known]=store.json(owner?[bookFile,identity]:[bookFile]);
+    if(owner){
+      if(known){
+        if(!validIdentity(known)||known.owner!==owner)fail('migration-profile');
+        identified=true;
+      }else if(identified||owner!=='separate')fail('migration-profile');
+    }
     if(!raw){
+      if(known?.book)fail('migration-profile');
       if(loaded)fail('locked');
-      const old=present&&readdirSync(root).some(name=>['qq.dpapi','memory-key.dpapi','companions'].includes(name)||/\.enc$/i.test(name));
+      const old=present&&readdirSync(root).some(name=>['qq.dpapi','memory-key.dpapi'].includes(name)||/\.enc$/i.test(name));
+      const peers=join(root,'companions');
+      if(directory(peers)&&readdirSync(peers).some(id=>/^[a-f0-9]{32}$/i.test(id)))fail('migration-profile');
+      if((known&&!old)||(owner==='separate'&&old))fail('migration-profile');
       const rows=old||create?[{id:primary,...base}]:[];
       raw={version:1,profiles:rows};
       if(!old&&create){
@@ -269,6 +305,13 @@ export function openProfiles({root,localRoot,env=process.env,create=false,protec
     });
     const deep=values[ids.length];
     if(deep&&(deep.version!==1||!credential(deep.key)))fail('locked');
+    if(owner){
+      const next=identityRecord(root,owner,loaded,ids,known);
+      if(create&&(!known||known.book!==loaded||known.ids.length!==ids.length||known.homes.length!==next.homes.length)){
+        store.write(identity,next);
+        identified=true;
+      }
+    }
     const lookup=id=>rows.get(id)??fail('missing');
     const checkBinding=(id,appId)=>{
       lookup(id);
@@ -312,7 +355,9 @@ export function openProfiles({root,localRoot,env=process.env,create=false,protec
         config[keyFields[provider]]=state.credentialFor(id,provider);
       }
     }
+    const firstHome=owner&&id!==primary&&!stat(profileDir(root,id));
     const folder=home(id,true),keyFile=join(folder,'memory-key.dpapi');
+    if(firstHome)snapshot();
     const [usage]=store.json([join(folder,'voice-usage.dpapi')]);
     const patch=voiceUsage(usage)?.changes;
     if(patch)config.voiceChanges=patch;
@@ -425,7 +470,7 @@ export function openProfiles({root,localRoot,env=process.env,create=false,protec
     }
     return snapshot().visible(id);
   }
-  errorBoundary(()=>{directory(root,create);snapshot();})();
+  errorBoundary(()=>{directory(root,create&&(!owner||owner==='separate'));snapshot();})();
   const api={worker,save,add,bind,pauseQQ,removeBinding,setKey,updateVoiceUsage,
     get:id=>snapshot().visible(id),
     list:()=>{const state=snapshot();return state.ids.map(state.visible);},

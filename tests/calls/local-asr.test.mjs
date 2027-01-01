@@ -470,6 +470,39 @@ test('local session accepts only encrypted microphone input, authenticates each 
   assert(f.workers[0].closed);
   assert.deepEqual(f.commits,[[{user:f.asked[0].question,assistant:answer.zh}]]);
 });
+test('the authenticated hangup settles only the last played answer when requests cross on loopback',async t=>{
+  for(const race of ['end first','played first','tab closed','unstarted','cut','stale','memory off']){
+    const f=await fixture(t),question='周六去海边，好不好？';
+    const tab=race==='tab closed'?await f.post('watch',f.auth):null;
+    await f.start(race!=='memory off');
+    const greeting=await f.play();
+    f.words.push(question);
+    assert.ok(await f.hear(1));
+    const m=await f.next('speak');
+    if(race!=='unstarted')await f.ack(m.id,'began');
+    assert.equal((await f.post('end',{control:token(),played:m.id})).status,403);
+    if(race==='played first')await f.ack(m.id,'played');
+    if(race==='cut')await f.ack(m.id,'skipped');
+    if(tab){
+      await tab.body.cancel();
+      // The abandoned tab can only settle playback, never keep talking.
+      for(let i=0;i<20;i++){
+        if((await f.post('ping')).status===403)break;
+        await wait(5);
+      }
+      assert.equal((await f.post('ping')).status,403);
+    }
+    await f.json('end',{played:race==='stale'?greeting.id:m.id});
+    if(race==='end first'){
+      assert.equal((await f.post('action',{action:'played',id:m.id})).status,403);
+      assert.equal((await f.post('end',{played:m.id})).status,403);
+    }
+    f.instance.stop();
+    const saved=['end first','played first','tab closed'].includes(race);
+    assert.deepEqual(f.commits,saved?[[{user:question,assistant:m.zh}]]:[],race);
+  }
+});
+
 test('local ASR keeps one caption through a cancelled draft, fresh deltas and one remembered reply',async t=>{
   const asked=[];
   const f=await fixture(t,{delegate:async opts=>{

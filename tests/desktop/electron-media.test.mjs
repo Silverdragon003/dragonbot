@@ -315,6 +315,53 @@ test('caption window lazily shows the newest lines without stealing focus, ignor
   assert.equal(windows.length, 2);
 });
 
+test('WPF caption anchors stay on the same edge and keep the Windows device name on a local drag', async t => {
+  const { captions, windows, screen, displays, saves } = fixture(t);
+  displays.pop();
+  const captionScreen = '\\\\.\\DISPLAY1';
+  const c = captions({ captionScreen, captionX: 1, captionY: 0, captionWidth: 320 });
+  c.update({ text: '旧版位置' });
+  await flush();
+  const w = windows.at(-1);
+  measure(w);
+  assert.deepEqual(w.bounds, { x: 704, y: 0, width: 320, height: 48 });
+  assert.equal(saves.length, 0);
+  screen.cursor = { x: 720, y: 18 };
+  w.packet('caption', { type: 'start', side: 'move' });
+  screen.cursor = { x: 1, y: 719 };
+  w.packet('caption', { type: 'end' });
+  assert.deepEqual(saves, [{ captionScreen, captionX: 0, captionY: 1 }]);
+  measure(w);
+  assert.deepEqual(w.bounds, { x: 0, y: 672, width: 320, height: 48 });
+});
+
+test('WPF display names use an exact label or the pet monitor, then an explicit cross-screen move wins', async t => {
+  const { captions, windows, owner, screen, displays, saves } = fixture(t);
+  displays[0].label = '\\\\.\\DISPLAY8';
+  owner.bounds.x = -500;
+  const c = captions({ captionScreen: '\\\\.\\display8', captionX: 0, captionY: 1 });
+  c.update({ text: '按旧屏幕名称定位' });
+  await flush();
+  const w = windows.at(-1);
+  measure(w);
+  assert.deepEqual(w.bounds, { x: 0, y: 672, width: 300, height: 48 });
+  c.update({ options: { captionScreen: '\\\\.\\DISPLAY1', captionX: 1, captionY: 0.5 } });
+  measure(w);
+  assert.deepEqual(w.bounds, { x: -300, y: 236, width: 300, height: 48 });
+  owner.bounds.x = 100;
+  c.update({ text: '拖动桌宠后字幕仍留在原屏' });
+  measure(w);
+  assert.deepEqual(w.bounds, { x: -300, y: 236, width: 300, height: 48 });
+  assert.equal(saves.length, 0);
+  screen.cursor = { x: -291, y: 247 };
+  w.packet('caption', { type: 'start', side: 'move' });
+  screen.cursor = { x: 5, y: 6 };
+  w.packet('caption', { type: 'end' });
+  assert.deepEqual(saves, [{ captionScreen: displays[0].label, captionX: 0, captionY: 0 }]);
+  measure(w);
+  assert.deepEqual(w.bounds, { x: 0, y: 0, width: 300, height: 48 });
+});
+
 test('dragging across monitors keeps edge anchors and fixed width, even when new speech arrives during a drag', async t => {
   const { captions, windows, screen, displays, saves } = fixture(t);
   const c = captions();

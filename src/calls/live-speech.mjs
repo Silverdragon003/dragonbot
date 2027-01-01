@@ -8,6 +8,7 @@ import {modelsByLanguage,modelFor} from './tts-models.mjs';
 import {ttsAdapters} from './tts-adapters.mjs';
 import {voiceCaps} from './voice-contract.mjs';
 import {defaults} from './call-options.mjs';
+import {executableFile} from '../paths.mjs';
 
 const ROOT=voicePaths.ttsHome||'';
 export function hasModel(language){
@@ -35,6 +36,7 @@ function workerEnv(reference){
   for(const [k,v] of Object.entries(process.env)){
     if(/^(localappdata|appdata|userprofile|windir|systemroot|systemdrive|homedrive|homepath|temp|tmp|comspec|processor_architecture|number_of_processors|pathext|path|programdata|programfiles(\(x86\))?|commonprogramfiles|public|os|lang|cuda_path|cuda_visible_devices|astra_ffmpeg)$/i.test(k))env[k]=v;
   }
+  if(process.platform!=='win32'&&!executableFile(env.ASTRA_FFMPEG))delete env.ASTRA_FFMPEG;
   // PyTorch calls getpass.getuser() even with a custom cache path. Both
   // the isolated speech host and portable builds need a fixed local label.
   return {...env,USERNAME:'DragonBot',

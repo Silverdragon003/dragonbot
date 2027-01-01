@@ -288,6 +288,73 @@ test('a manual pet call waits for pickup, honors memory and keeps camera and rec
   assert(log.status.every(event=>event.local.pet));
 });
 
+test('retirement waits for the provider’s final transcript, without locking the next call',async t=>{
+  const saved=initial(Date.now()),closers=[],review=Promise.withResolvers();
+  const turns=[{user:'明天一起看月亮？',assistant:'好，我陪你。'}];
+  let service,reviewed=0;
+  const bot=createDialogue({
+    report(){},openStorage:()=>({load:()=>structuredClone(saved),save:v=>Object.assign(saved,structuredClone(v))}),
+    recall:{prune(){},async search(){return [];},async sync(){}},
+    reviewCall:async()=>{reviewed++;await review.promise;return {summary:'约好明天一起看月亮。',notes:[]};},
+    voiceFactory:hooks=>{
+      service=setup(t,{...hooks,artwork:()=>null,avatar:()=>null,provider:async({onClosed})=>({
+        sdp:'mock answer',close(){closers.push((graceful=true)=>onClosed({graceful,turns}));}
+      })});
+      return service.calls;
+    }
+  });
+  t.after(()=>{review.resolve();bot.disconnect();});
+  bot.localReady();
+  async function hangup(remember=true){
+    assert.ok(await bot.localCall('desktop-pet'));
+    const {token,post}=client(service.log.status.at(-1).url),control=key();
+    assert.equal((await post('session',{token,control,mode:'native',sdp:offer,remember})).status,201);
+    assert.ok((await post('ping',{control})).ok);
+    assert.equal(bot.activity(),'calling');
+    assert.ok(await bot.localCall('end'));
+    assert.ok(!service.calls.busy);
+    return closers.at(-1);
+  }
+  const first=await hangup();
+  assert.equal(bot.activity(),'working');
+  const {revision}=bot.editMemory({section:'notes',action:'list'});
+  assert.equal(bot.editMemory({section:'notes',revision,action:'add',id:'',text:'喜欢星空',pinned:false}).result,'busy');
+  const second=await hangup();
+  second(false);second();
+  assert.equal(bot.activity(),'working');
+  assert.equal(saved.turns.length,0);
+  first();first();
+  assert.equal(bot.activity(),'working');
+  await wait(0);
+  assert.equal(bot.activity(),'review');
+  assert.equal(reviewed,1);
+  assert.deepEqual(saved.turns,[{...turns[0],source:'call'}]);
+  review.resolve();await wait(0);
+  assert.equal(bot.activity(),'idle');
+  const off=await hangup(false);
+  assert.equal(bot.activity(),'idle');
+  off();
+  const stale=await hangup();
+  bot.disconnect();bot.localReady();stale();
+  assert.equal(bot.activity(),'idle');
+  assert.equal(saved.turns.length,1);
+  assert.equal(reviewed,1);
+});
+
+test('a missing close acknowledgement expires with no fabricated or late commit',async t=>{
+  let finish,commits=0;
+  const {calls}=setup(t,{artwork:()=>null,avatar:()=>null,onCommit(){commits++;},
+    provider:async({onClosed})=>({sdp:'mock',close(){finish=onClosed;}})});
+  const {token,post}=client(await calls.invite({desktop:true})),control=key();
+  assert.equal((await post('session',{token,control,mode:'native',sdp:offer,remember:true})).status,201);
+  t.mock.timers.enable({apis:['setTimeout']});
+  calls.stop();
+  t.mock.timers.tick(8500);assert.equal(calls.settling,true);
+  t.mock.timers.tick(1500);assert.equal(calls.settling,false);
+  finish({graceful:true,turns:[{user:'出来散步吗？',assistant:'好啊。'}]});
+  assert.equal(commits,0);
+});
+
 test('only a fresh panel voice wake can auto-answer, once and without auto recording',async t=>{
   const {calls,advance,log}=setup(t,{recordingDefault:()=>'video',callDefaults:()=>({cameraMode:'on'})});
   const wake=client(await calls.invite({desktop:true,wake:true}));

@@ -23,7 +23,7 @@ function Transfer({mode,close,reload}:{mode:'import'|'export',close:()=>void,rel
     close();reload();
   }
   useEffect(()=>{if(!importing)void perform(()=>transfer('preview'));},[]);
-  return <Modal title={(importing?'导入记忆':'导出记忆')+' · '+current.name} close={close}>
+  return <Modal title={(importing?'导入记忆':'导出记忆')+' · '+current.name} busy={busy} close={close}>
     <div className="stack">
       {importing?<label>选择 JSON、TXT 或 Markdown（最多 4 MB）
         <input type="file" accept=".json,.md,.txt" disabled={busy} onChange={e=>{
@@ -65,9 +65,13 @@ export function MemoryPanel(){
   },[section,filter,page,id,current.state.run,current.state.phase,reload,!!draft]);
   const actions=(action:'add'|'save'|'delete'|'complete',entry:Entry)=>perform(async()=>{
     if(action==='delete'&&!confirm('确定删除这条'+categories[section]+'？'))return;
+    const gen=version.current;
     const values=action==='add'||action==='save'?entry:{id:entry.id};
     const data=await command<Page>(id,'memory',{action,section,...values,page,query:filter,revision:result?.revision});
-    setResult(data);edit(undefined);go(data.page);
+    // Deleting or completing an entry can finish after a page/filter change.
+    // Never replace the current page with another section's rows or revision.
+    if(gen===version.current){setResult(data);edit(undefined);go(data.page);}
+    else refetch();
     await refresh();flash(({add:'已添加',save:'已保存',delete:'已删除',complete:'已完成，不再跟进'})[action]);
   });
   const follow=section==='followUps',notes=section==='notes',turns=section==='turns';
@@ -109,7 +113,7 @@ export function MemoryPanel(){
         </div></div>
       </>}
     </Card>
-    {draft&&<Modal title={(draft.id?'编辑':'添加')+categories[section]} close={()=>edit(undefined)}>
+    {draft&&<Modal title={(draft.id?'编辑':'添加')+categories[section]} busy={busy} close={()=>edit(undefined)}>
       <div className="stack">
         {turns?<><label>我<textarea rows={4} value={draft.user} onChange={e=>edit({...draft,user:e.target.value})}/></label>
           <label>{current.name}<textarea rows={5} value={draft.assistant} onChange={e=>edit({...draft,assistant:e.target.value})}/></label></>:

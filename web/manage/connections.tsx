@@ -55,7 +55,7 @@ function Approve({device,close,reload}:{device:Device,close:()=>void,reload:()=>
       close();reload();
     },'配对完成。');
   }
-  return <Modal title="确认手机权限" close={close}>
+  return <Modal title="确认手机权限" busy={busy} close={close}>
     <div className="stack">
       <p>请先确认编号与手机上的一致。</p>
       <strong className="code">{device.id.slice(-8).toUpperCase()}</strong>

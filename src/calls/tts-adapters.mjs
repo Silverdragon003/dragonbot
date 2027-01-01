@@ -1,6 +1,7 @@
 import {existsSync,statSync} from 'node:fs';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {executableFile,voicePython as python} from '../paths.mjs';
 import {presetFor,toneKeys,workerStyle} from './voice-styles.mjs';
 
 // Compatibility for 2.x callers that predate the ready handshake.
@@ -13,7 +14,7 @@ function activeTones(style){
 }
 
 export function hasIrodoriFiles(home){
-  return !!home&&['Irodori-TTS/.venv/Scripts/python.exe','Irodori-TTS/irodori_tts',
+  return !!home&&executableFile(python(join(home,'Irodori-TTS')))&&['Irodori-TTS/irodori_tts',
     'cache/hf/hub/models--Aratako--Irodori-TTS-v5-Small'].every(name=>existsSync(join(home,name)));
 }
 function breezeFolder(paths,local,folder){
@@ -24,7 +25,6 @@ export function breezeDirectory(paths,local,int4=false){
   return int4?paths.breezeInt4Home??breezeFolder(paths,local,'BreezeTTS-2-INT4'):
     paths.breezeHome??breezeFolder(paths,local,'BreezeTTS-2');
 }
-const python=project=>join(project,'.venv','Scripts','python.exe');
 const entry=name=>fileURLToPath(new URL('../../voice/live-'+name+'.py',import.meta.url));
 function hasData(path){
   try{
@@ -66,7 +66,7 @@ function breezeAdapter(int4){
       const home=int4?breezeDirectory(paths,local,true):original;
       const shared=python(original);
       const managed=home!==original&&existsSync(join(home,'.dragonbot-setup'));
-      return {entry:entry('breeze'),exe:managed||!existsSync(shared)?python(home):shared,home};
+      return {entry:entry('breeze'),exe:managed||!executableFile(shared)?python(home):shared,home};
     },
     installed:home=>hasBreezeFiles(home,int4),
     bind(reference,home,breezeEmotion){
