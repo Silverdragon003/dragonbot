@@ -139,6 +139,31 @@ test('No guessing from questions, roleplay, third parties, transient wishes or r
   }
   assert.deepEqual(d.notes,[]);
 });
+test('QQ reminders retain the original exchange, grounded note and follow-up after restart',async()=>{
+  for(const text of ['别忘记我喜欢喝拿铁','特别记得我喜欢喝拿铁','要特别记住我喜欢喝拿铁',
+    '不要忘记记录我喜欢的饮料','别忘了这件事，记住要带相机','别忘掉明天的安排']){
+    const x=setup({recall:{prune(){},async sync(){},async search(){return [];}},
+      ask:async()=>({out:'ok',tokens:1,notes:[{text,quote:text,replace:0}],
+        followUps:[{topic:'咖啡',hours:3,quote:text}]})});
+    await x.msg(text);
+    x.boot();
+    assert.deepEqual(x.state().turns,[{user:text,assistant:'ok'}],text);
+    assert.deepEqual(x.state().notes,[{text,pinned:false}],text);
+    assert.equal(x.state().followUps.length,1,text);
+  }
+});
+test('a reminder never overrides a separate opt-out or supplies missing evidence',()=>{
+  for(const text of ['别忘记带相机，但这条别记','特别记得带相机，但这件事别记',
+    '别忘记保密','不要特别记录这件事','不要保存，特别记得带相机','请忘记刚才的话','忘掉这件事',
+    '别忘记明天，请忘记刚才的对话','别忘记带相机，但不要把这件事记下来']){
+    const d=initial(at(6));
+    assert.deepEqual(savedTurns([{user:text,assistant:'ok'}]),[],text);
+    assert.equal(learn(d,text,{notes:[{text,quote:text}],followUps:[{topic:'相机',hours:3,quote:text}]},at(6)),0,text);
+    assert.deepEqual(d.followUps,[],text);
+  }
+  const d=initial(at(6));
+  assert.equal(learn(d,'别忘记带相机',{notes:[{text:'带相机',quote:'喜欢摄影'}]},at(6)),0);
+});
 test('Opt-outs, sensitive text, explicit pins and two-note limit survive a more permissive prompt',()=>{
   const d=initial(at(6));
   const note={text:'喜欢喝拿铁',quote:'喜欢喝拿铁',replace:0};
