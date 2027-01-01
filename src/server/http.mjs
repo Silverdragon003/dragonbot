@@ -229,5 +229,8 @@ export function createManagementHttp({request,assets=new Map(),events,remote,now
     return closing;
   }
   return {listen,close,ticket:()=>auth.issue(address,false).url,pair:()=>auth.issue(address&&site.origin,true),
+    // Panel grants are kept in the local control process, never served as HTTP routes.
+    panel:()=>{requireHttp(!phone,'forbidden',403);return auth.issue(address,false);},
+    panelActive:id=>!phone&&auth.active().some(s=>s.id===id),panelClose:id=>!phone&&auth.cancel(id),
     devices:auth.devices,approve:auth.approve,revoke:auth.revoke};
 }

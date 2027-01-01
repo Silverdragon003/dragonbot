@@ -61,7 +61,9 @@ button.danger:hover:not(:disabled) {background:#fff0f2;color:#a1162d;border-colo
 aside,main {min-width:0;overflow:auto;scrollbar-width:thin}
 aside {background:#fff;border-right:1px solid var(--line);display:flex;flex-direction:column;padding:0 18px 18px;gap:20px}
 .wordmark {display:flex;align-items:center;gap:9px;font-size:1.45rem;font-weight:700;letter-spacing:-.04em;color:#242544;line-height:1}
-aside .wordmark {padding:25px 6px 6px}
+aside .wordmark {padding:24px 1px 6px;white-space:nowrap;font-size:1.27rem;gap:6px}
+aside .wordmark .brand-symbol {width:29px}
+aside .picker,aside .wordmark,aside nav {flex:none}
 .brand-symbol {color:var(--accent);flex:none}
 .wordmark small {font:600 .72rem/1.7 "Segoe UI",sans-serif;letter-spacing:0;background:var(--soft);color:var(--accent);padding:0 6px;border-radius:6px}
 .picker,.pick {justify-content:start;gap:12px;padding:13px;text-align:left;border-radius:14px;background:#fafbfe}
@@ -164,6 +166,7 @@ button.link-row:hover .tile,.call-card .tile {color:var(--accent);background:var
 .model-input {gap:5px}
 .credential {padding:16px 0}
 .setting > select {width:min(43%,290px)}
+.link-row > select {width:min(35%,112px);flex:none}
 .number {gap:8px}
 .number input {text-align:end;width:104px}
 .number small {margin:0;min-width:2em}
@@ -205,6 +208,14 @@ dialog.wide {width:min(790px,94vw)}
 .working {padding:14px 18px}
 .toast.err {background:#942f46}
 .toast .icon {color:#fff}
+@media (min-width:811px) and (max-height:890px) {
+  aside {gap:13px;padding-bottom:10px}
+  aside .wordmark {padding-top:13px}
+  aside .picker {padding-block:10px}
+  nav {gap:2px}
+  nav h3 {margin-top:12px}
+  .navitem,.logout {min-height:40px;padding-block:6px}
+}
 @media (max-width:1180px) {
   .stats,.columns {gap:13px}
   .stat {padding:18px 13px;gap:10px}
@@ -213,6 +224,10 @@ dialog.wide {width:min(790px,94vw)}
   .card {padding:20px}
   .model-row {gap:10px;grid-template-columns:5em 1fr 1.3fr .7fr}
   .sky {right:0}
+}
+@media (min-width:811px) and (max-width:1270px) {
+  aside .wordmark {gap:5px;font-size:1.17rem}
+  aside .wordmark small {padding-inline:4px}
 }
 @media (max-width:1020px) {
   .layout {grid-template-columns:197px minmax(0,1fr)}

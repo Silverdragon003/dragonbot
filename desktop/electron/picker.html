@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src data:; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>选择要共享的画面 · DragonBot</title>
+  <link rel="stylesheet" href="./picker.css">
+</head>
+<body>
+  <header>
+    <h1>共享画面</h1>
+    <p>只共享你选中的画面，不含系统声音。</p>
+  </header>
+  <nav aria-label="画面来源">
+    <button id="window" type="button" aria-pressed="true">窗口</button>
+    <button id="screen" type="button" aria-pressed="false">整个屏幕</button>
+  </nav>
+  <main tabindex="-1">
+    <p id="note" role="status">正在查找可共享的画面…</p>
+    <div id="choices" role="group" aria-label="可共享的画面"></div>
+  </main>
+  <footer>
+    <span id="summary" aria-live="polite">尚未选择</span>
+    <button id="cancel" type="button">取消</button>
+    <button id="share" type="button" disabled>开始共享</button>
+  </footer>
+</body>
+</html>

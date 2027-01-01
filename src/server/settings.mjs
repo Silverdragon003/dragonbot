@@ -268,7 +268,7 @@ export function createSettings(host){
         state.matrix=matrix(connection.matrix);
         if(phoneUrl(connection.phoneUrl))state.phoneUrl=connection.phoneUrl;
       }
-      else if(!ctx.remote&&localUrl(connection.localUrl))state.localUrl=connection.localUrl;
+      else if(!ctx.remote&&!connection.pet&&!connection.wake&&localUrl(connection.localUrl))state.localUrl=connection.localUrl;
     }
     return state;
   }
@@ -292,7 +292,10 @@ export function createSettings(host){
   async function call(id,p,ctx){
     shape(p,['action']);
     const {action}=p;
-    need(['new','end','desktop-voice','desktop-video','desktop-pet','desktop-wake'].includes(action));
+    // A pet session has an additional local device grant. It can only be
+    // acquired through the authenticated desktop control pipe.
+    need(!['desktop-pet','desktop-wake'].includes(action),'forbidden');
+    need(['new','end','desktop-voice','desktop-video'].includes(action));
     if(action!=='end')need(!launching.has(id),'busy');
     const status=service.status(id);
     let grant;
@@ -302,18 +305,29 @@ export function createSettings(host){
         need(owns(id,ctx.deviceId,status,service.menus(id).connection??{}),'forbidden');
         grant=invites.get(id);
       }else{
-        need(!ongoing.includes(status.call?.phase),'busy');
         grant={worker:status.run,deviceId:ctx.deviceId,token:randomUUID()};
-        invites.set(id,grant);
       }
     }
-    if(action!=='end')launching.add(id);
+    const opens=host.desktopOpening,desktop=action.startsWith('desktop-');
+    if(action==='end'&&!ctx.remote){
+      const c=service.menus(id).connection??status.call;
+      need(!c?.pet&&!c?.wake&&typeof opens?.get(id)!=='string','forbidden');
+    }
+    if(action!=='end'){
+      need(!ongoing.includes(status.call?.phase)&&!opens?.has(id)&&(!desktop||!opens?.size),'busy');
+      // The shared opening gate covers the gap before liveStatus arrives.
+      // After that, every desktop window still uses the same loopback port.
+      if(desktop)need(!service.list?.().some(s=>s.call?.desktop&&ongoing.includes(s.call.phase)),'busy');
+      if(grant)invites.set(id,grant);
+      if(desktop)opens?.set(id,{pet:false});
+      launching.add(id);
+    }
     try{
       const reply=await service.command(id,{type:'call',action,...(grant&&{owner:grant.token})},{timeout:155000});
       const state=callInfo(id,ctx);
       if(action==='end'&&reply.result==='ok'&&invites.get(id)===grant)invites.delete(id);
       return {result:result(reply),...state};
-    }finally{if(action!=='end')launching.delete(id);}
+    }finally{if(action!=='end')launching.delete(id);if(desktop)opens?.delete(id);}
   }
   async function run(id,action,p={},ctx={}){
     shape(p);

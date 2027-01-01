@@ -66,12 +66,34 @@ export async function run(args,{print=value=>console.log(typeof value==='string'
   if(action!=='start')throw fault('invalid');
   const host=await startHost({...options,extend:extend??(async api=>{
     // Keep browsers and optional UI dependencies outside basic supervision.
-    let portal;
-    return {busy:()=>portal?.busy(),close:()=>portal?.close(),async dispatch(body){
-      const {createPortal}=await import('../src/server/portal.mjs');
-      portal??=createPortal(api);
-      return portal.dispatch(body);
-    }};
+    let portal,desktop;
+    return {
+      busy:()=>!!(portal?.busy()||desktop?.busy()),
+      close:()=>Promise.allSettled([portal?.close(),desktop?.close()]),
+      async dispatch(body){
+        if(typeof body?.action==='string'&&body.action.startsWith('desktop-')){
+          const {createDesktopControl}=await import('../src/server/desktop.mjs');
+          desktop??=createDesktopControl(api);
+          if(body.action==='desktop-link'){
+            // Only accept a window URL that a running companion just issued.
+            if(typeof body.url!=='string'||!/^http:\/\/127\.0\.0\.1:\d{1,5}\/#(?:[a-f0-9]{48})$/.test(body.url))
+              throw fault('invalid');
+            for(const {id} of api.profiles.list()){
+              const {connection:c,studio}=api.service.menus(id);
+              if(!api.service.status(id).running)continue;
+              if(studio===body.url)return {kind:'studio'};
+              if(c?.phase==='ready'&&c.desktop&&!c.pet&&!c.wake&&c.expiresAt>Date.now()&&c.localUrl===body.url)
+                return {kind:'call',video:!!c.video};
+            }
+            throw fault('expired');
+          }
+          return desktop.dispatch(body);
+        }
+        const {createPortal}=await import('../src/server/portal.mjs');
+        portal??=createPortal(api);
+        return portal.dispatch(body);
+      }
+    };
   })});
   let closing=false;
   async function shutdown(){

@@ -2,7 +2,7 @@ import {createContext,useContext,useEffect,useRef,useState,type ReactNode} from 
 import {AlertCircle,Check,ChevronRight,LoaderCircle,RefreshCw,X,type LucideIcon} from 'lucide-react';
 import {api,message,type Companion,type Grant,type Session,type Roster} from './api';
 
-export type Tab='home'|'profile'|'memory'|'usage'|'preferences'|'call'|'bili'|'devices'|'components'|'qq';
+export type Tab='home'|'profile'|'memory'|'usage'|'preferences'|'call'|'bili'|'devices'|'components'|'qq'|'desktop';
 export type Dashboard={me:Session,current:Companion,roster:Roster,tab:Tab,navigate:(to:Tab)=>void,
   can:(grant:Grant)=>boolean,change:(id:string,tab?:Tab)=>void,refresh:()=>Promise<void>,
   dirty:(key:string,on:boolean)=>void,flash:(text:string,error?:boolean)=>void,call:(action:string)=>void};

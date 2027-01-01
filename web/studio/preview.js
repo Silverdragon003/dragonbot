@@ -9,7 +9,7 @@ let stage,frame,last=0,pet;
 const idle={expression:'neutral',power:1,listen:false,think:false,talking:false,
   gesture:'none',progress:1,strength:1};
 let levels=[],startAt=0;
-window.chrome?.webview?.addEventListener('message',event=>{
+(window.chrome?.webview??window.dragonPetBridge)?.addEventListener('message',event=>{
   if(event.data?.type==='pet'){
     pet??=createPet();
     pet.input(event.data,performance.now());

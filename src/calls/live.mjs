@@ -59,6 +59,7 @@ const files=new Map([
   ['/wide.css',['live-wide.css','text/css; charset=utf-8']],
   ['/pet.css',['live-pet.css','text/css; charset=utf-8']],
   ['/pet.js',['live-pet.js','text/javascript; charset=utf-8']],
+  ['/devices.js',['live-devices.js','text/javascript; charset=utf-8']],
   ['/captions.js',['live-captions.js','text/javascript; charset=utf-8']],
   ['/preview.js',['live-preview.js','text/javascript; charset=utf-8']],
   ['/avatar.js',['live-avatar.js','text/javascript; charset=utf-8']],

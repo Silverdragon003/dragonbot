@@ -1,0 +1,132 @@
+// Deterministic fixtures shared by the Web and Electron smoke tests.
+import assert from 'node:assert/strict';
+import {randomBytes} from 'node:crypto';
+import {mkdirSync} from 'node:fs';
+import {join} from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
+
+const first='astra',second='b'.repeat(32);
+const question='这次我们去哪里玩？',answer='一起去海边看灯塔吧。';
+function silence(){
+  const wave=Buffer.alloc(44+8000);
+  wave.write('RIFF');wave.writeUInt32LE(wave.length-8,4);wave.write('WAVEfmt ',8);
+  wave.writeUInt32LE(16,16);wave.writeUInt16LE(1,20);wave.writeUInt16LE(1,22);
+  wave.writeUInt32LE(16000,24);wave.writeUInt32LE(32000,28);wave.writeUInt16LE(2,32);wave.writeUInt16LE(16,34);
+  wave.write('data',36);wave.writeUInt32LE(wave.length-44,40);
+  return {duration:250,fmt:'wav',sound:wave.toString('base64')};
+}
+
+// Runs before any page script. There is no underlying getUserMedia call.
+// Feed one generated pulse into the unmodified local-mic.js segmenter.
+function installSyntheticDevice(){
+  const probe=window.callProbe={opens:0};
+  Object.defineProperty(navigator,'mediaDevices',{value:{
+    async getUserMedia({audio,video}){
+      if(video!==false||!audio||probe.opens++)throw Error('unexpected capture');
+      const ctx=new AudioContext({sampleRate:48000});
+      const sink=ctx.createMediaStreamDestination();
+      probe.track=sink.stream.getAudioTracks()[0];
+      probe.speak=async()=>{
+        await ctx.resume();
+        const pulse=ctx.createOscillator(),gain=ctx.createGain();
+        gain.gain.value=0.15;
+        pulse.connect(gain).connect(sink);
+        pulse.start(ctx.currentTime+0.15);pulse.stop(ctx.currentTime+0.6);
+      };
+      return sink.stream;
+    }
+  }});
+}
+
+async function until(ready,label){
+  const deadline=performance.now()+12000;
+  do{
+    if(await ready())return;
+    await delay(40);
+  }while(performance.now()<deadline);
+  throw Error('timeout: '+label);
+}
+
+async function callFixture(root,{desktopPort=0,avatar=()=>null}={}){
+  const localRoot=join(root,'local');
+  mkdirSync(localRoot);
+  process.env.DRAGONBOT_MANAGED_ROOT=root;
+  process.env.ASTRA_QQ_LOCAL=localRoot;
+  const {createSupervisor}=await import('../src/server/supervisor.mjs');
+  const {createPortal}=await import('../src/server/portal.mjs');
+  const {createDialogue}=await import('../src/chat/dialogue.mjs');
+  const {createCalls}=await import('../src/calls/live.mjs');
+  const {openVault}=await import('../src/memory/vault.mjs');
+  const rows=[{id:first,name:'测试银龙',avatar:'silver'},{id:second,name:'测试鲸鱼',avatar:'whale'}].map(p=>({...p,enabled:true,
+    chatSource:'api',callSource:'api',auxSource:'api',localAsr:true,revision:'synthetic',qqBound:false}));
+  const profiles={list:()=>rows,get:id=>rows.find(r=>r.id===id)??assert.fail('unexpected profile'),
+    worker:id=>({profile:profiles.get(id),openaiKey:'synthetic-no-provider'})};
+  const listeners=new Set(),emotes=[],observed=[],origins=new Set(),vaults=new Map(),refused=[];
+  const events={subscribe(fn){listeners.add(fn);return ()=>listeners.delete(fn);},
+    emit(event){for(const fn of listeners)fn(event);}};
+  function forbid(){refused.push('unexpected service');throw Error('external service forbidden');}
+
+  // Substitute only the worker transport and the hardware/provider boundary.
+  // The supervisor, dialogue, invitation HTTP server, call client, encrypted
+  // audio relay, playback acknowledgements and memory editor are real.
+  function bridge(_,config,observe){
+    const {id,name}=config.profile;
+    const vault=openVault(root,randomBytes(32),'fixture',id);
+    vaults.set(id,vault);
+    const exit=Promise.withResolvers();
+    const ttsVoices=[{id:'whale',name:'测试配音',language:'zh',ttsModels:{zh:'breeze-int4'}}];
+    let caller;
+    const voiceFactory=hooks=>createCalls({...hooks,desktopPort,companionName:name,
+      localAsr:true,localService:'api',prewarm:true,
+      callTuning:()=>({...hooks.callTuning(),callSound:'zh',asrPauseMs:200,topicsEnabled:false}),
+      artwork:()=>null,avatar:()=>avatar(id),available:l=>l==='zh',canRecognize:()=>true,converterAvailable:()=>false,
+      provider:forbid,expose:forbid,verify:forbid,describe:forbid,translate:forbid,
+      async judge(choices,text){
+        if(!choices.ids.expression.includes('neutral')||![question,answer].includes(text))return forbid();
+        emotes.push([id,text===question?'input':'output']);
+        return {expression:'neutral',gesture:'none',intensity:'low'};
+      },
+      recognizer:()=>({ready:Promise.resolve(),close(){},async recognize(pcm){
+        assert(pcm.length>6400&&pcm.some(v=>v!==0));
+        observed.push([id,'asr']);return question;
+      }}),
+      async delegate(input){
+        assert.equal(input.question,question);
+        observed.push([id,'reply']);return {out:answer,tone:'warm'};
+      },
+      speech:()=>({ready:Promise.resolve(),close(){},async speak(line){
+        assert.equal(line,answer);
+        observed.push([id,'speech']);return silence();
+      }}),
+      onStatus(phase,url,desktop,expiresAt){
+        observed.push([id,phase]);
+        if(url){
+          const site=new URL(url);
+          assert.equal(site.hostname,'127.0.0.1');if(desktopPort)assert.equal(Number(site.port),desktopPort);else assert.notEqual(site.port,'5200');
+          origins.add(site.origin);
+        }
+        observe({type:'liveStatus',phase,...desktop,...(phase==='opening'&&caller?{callRun:caller}:{}),...(url&&{localUrl:url,expiresAt})});
+      }});
+    const dialogue=createDialogue({voiceFactory,ttsVoices,openStorage:()=>vault,send:forbid,ask:forbid,
+      report:(type,data)=>observe({type,...data,localAsr:true})});
+    const ready=Promise.resolve().then(()=>{
+      observe({type:'callMenu',voices:ttsVoices,engines:{asr:true,zh:true}});
+      dialogue.localReady();
+      observe({type:'workerReady'});
+    });
+    return {ready,exit:exit.promise,end(){dialogue.disconnect();exit.resolve();},
+      async request(item){
+        if(item.type==='memory')return dialogue.editMemory(item);
+        if(item.type==='activity')return {result:dialogue.activity()};
+        assert.equal(item.type,'call');assert(['desktop-voice','desktop-pet','end'].includes(item.action));
+        caller=item.owner;
+        try{return {result:await dialogue.localCall(item.action,item.owner)?'ok':'unavailable'};}
+        finally{caller=undefined;}
+      }};
+  }
+  const service=createSupervisor({profiles,root,localRoot,bridge,speech:forbid,onChange:events.emit});
+  const host={root,localRoot,profiles,service,events,desktopOpening:new Map(),offline:false,draining:()=>false};
+  const portal=createPortal(host);
+  return {host,service,portal,observed,origins,refused,vaults,rows,emotes};
+}
+export {callFixture,until,installSyntheticDevice,first,second,question,answer};

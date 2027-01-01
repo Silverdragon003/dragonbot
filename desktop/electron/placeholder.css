@@ -1,0 +1,4 @@
+html,body{margin:0;height:100%;background:transparent;user-select:none;cursor:grab}
+body{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;color:#eee9ff;text-align:center;font:500 clamp(10px,6vw,15px)/1.6 system-ui,sans-serif}
+svg{display:block;max-width:46vw;max-height:46vh;filter:drop-shadow(0 3px 7px #47318188);margin-bottom:12px}
+span{border-radius:14px;background:rgba(29,26,59,.87);padding:6px 12px;margin-bottom:12px;box-shadow:0 4px 12px #14094126}

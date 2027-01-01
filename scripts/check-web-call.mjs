@@ -2,15 +2,12 @@
 // DRAGONBOT_PLAYWRIGHT at a local Playwright package if it is not installed
 // here. No user profile, microphone, camera, model, tunnel or QQ is needed.
 import assert from 'node:assert/strict';
-import {randomBytes} from 'node:crypto';
-import {existsSync,mkdirSync,mkdtempSync,realpathSync,rmSync} from 'node:fs';
+import {callFixture,until,installSyntheticDevice,first,second,question,answer} from './call-fixture.mjs';
+import {existsSync,mkdtempSync,realpathSync,rmSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {tmpdir} from 'node:os';
 import {basename,dirname,isAbsolute,join} from 'node:path';
-import {setTimeout as delay} from 'node:timers/promises';
 
-const first='astra',second='b'.repeat(32);
-const question='这次我们去哪里玩？',answer='一起去海边看灯塔吧。';
 const require=createRequire(import.meta.url);
 const playwright=process.env.DRAGONBOT_PLAYWRIGHT;
 if(playwright)assert(isAbsolute(playwright),'DRAGONBOT_PLAYWRIGHT must be absolute');
@@ -21,118 +18,8 @@ const browserPath=process.env.DRAGONBOT_BROWSER||[chromium.executablePath(),...[
 })].find(path=>existsSync(path));
 assert(browserPath,'Install a Chromium browser for Playwright');
 
-function silence(){
-  const wave=Buffer.alloc(44+8000);
-  wave.write('RIFF');wave.writeUInt32LE(wave.length-8,4);wave.write('WAVEfmt ',8);
-  wave.writeUInt32LE(16,16);wave.writeUInt16LE(1,20);wave.writeUInt16LE(1,22);
-  wave.writeUInt32LE(16000,24);wave.writeUInt32LE(32000,28);wave.writeUInt16LE(2,32);wave.writeUInt16LE(16,34);
-  wave.write('data',36);wave.writeUInt32LE(wave.length-44,40);
-  return {duration:250,fmt:'wav',sound:wave.toString('base64')};
-}
-
-// Runs before any page script. There is no underlying getUserMedia call.
-// Feed one generated pulse into the unmodified local-mic.js segmenter.
-function installSyntheticDevice(){
-  const probe=window.callProbe={opens:0};
-  Object.defineProperty(navigator,'mediaDevices',{value:{
-    async getUserMedia({audio,video}){
-      if(video!==false||!audio||probe.opens++)throw Error('unexpected capture');
-      const ctx=new AudioContext({sampleRate:48000});
-      const sink=ctx.createMediaStreamDestination();
-      probe.track=sink.stream.getAudioTracks()[0];
-      probe.speak=async()=>{
-        await ctx.resume();
-        const pulse=ctx.createOscillator(),gain=ctx.createGain();
-        gain.gain.value=0.15;
-        pulse.connect(gain).connect(sink);
-        pulse.start(ctx.currentTime+0.15);pulse.stop(ctx.currentTime+0.6);
-      };
-      return sink.stream;
-    }
-  }});
-}
-
-async function until(ready,label){
-  const deadline=performance.now()+12000;
-  do{
-    if(await ready())return;
-    await delay(40);
-  }while(performance.now()<deadline);
-  throw Error('timeout: '+label);
-}
-
 async function run(root){
-  const localRoot=join(root,'local');
-  mkdirSync(localRoot);
-  process.env.DRAGONBOT_MANAGED_ROOT=root;
-  process.env.ASTRA_QQ_LOCAL=localRoot;
-  const {createSupervisor}=await import('../src/server/supervisor.mjs');
-  const {createPortal}=await import('../src/server/portal.mjs');
-  const {createDialogue}=await import('../src/chat/dialogue.mjs');
-  const {createCalls}=await import('../src/calls/live.mjs');
-  const {openVault}=await import('../src/memory/vault.mjs');
-  const rows=[{id:first,name:'测试银龙'},{id:second,name:'测试鲸鱼'}].map(p=>({...p,enabled:true,
-    chatSource:'api',callSource:'api',auxSource:'api',localAsr:true,revision:'synthetic',qqBound:false}));
-  const profiles={list:()=>rows,get:id=>rows.find(r=>r.id===id)??assert.fail('unexpected profile'),
-    worker:id=>({profile:profiles.get(id),openaiKey:'synthetic-no-provider'})};
-  const listeners=new Set(),observed=[],origins=new Set(),vaults=new Map(),refused=[];
-  const events={subscribe(fn){listeners.add(fn);return ()=>listeners.delete(fn);},
-    emit(event){for(const fn of listeners)fn(event);}};
-  function forbid(){refused.push('unexpected service');throw Error('external service forbidden');}
-
-  // Substitute only the worker transport and the hardware/provider boundary.
-  // The supervisor, dialogue, invitation HTTP server, call client, encrypted
-  // audio relay, playback acknowledgements and memory editor are real.
-  function bridge(_,config,observe){
-    const {id,name}=config.profile;
-    const vault=openVault(root,randomBytes(32),'fixture',id);
-    vaults.set(id,vault);
-    const exit=Promise.withResolvers();
-    const ttsVoices=[{id:'whale',name:'测试配音',language:'zh',ttsModels:{zh:'breeze-int4'}}];
-    const voiceFactory=hooks=>createCalls({...hooks,desktopPort:0,companionName:name,
-      localAsr:true,localService:'api',prewarm:true,
-      callTuning:()=>({...hooks.callTuning(),callSound:'zh',asrPauseMs:200,topicsEnabled:false}),
-      artwork:()=>null,avatar:()=>null,available:l=>l==='zh',canRecognize:()=>true,converterAvailable:()=>false,
-      provider:forbid,expose:forbid,verify:forbid,describe:forbid,judge:forbid,translate:forbid,
-      recognizer:()=>({ready:Promise.resolve(),close(){},async recognize(pcm){
-        assert(pcm.length>6400&&pcm.some(v=>v!==0));
-        observed.push([id,'asr']);return question;
-      }}),
-      async delegate(input){
-        assert.equal(input.question,question);
-        observed.push([id,'reply']);return {out:answer,tone:'warm'};
-      },
-      speech:()=>({ready:Promise.resolve(),close(){},async speak(line){
-        assert.equal(line,answer);
-        observed.push([id,'speech']);return silence();
-      }}),
-      onStatus(phase,url,desktop,expiresAt){
-        observed.push([id,phase]);
-        if(url){
-          const site=new URL(url);
-          assert.equal(site.hostname,'127.0.0.1');assert.notEqual(site.port,'5200');
-          origins.add(site.origin);
-        }
-        observe({type:'liveStatus',phase,...desktop,...(url&&{localUrl:url,expiresAt})});
-      }});
-    const dialogue=createDialogue({voiceFactory,ttsVoices,openStorage:()=>vault,send:forbid,ask:forbid,
-      report:(type,data)=>observe({type,...data,localAsr:true})});
-    const ready=Promise.resolve().then(()=>{
-      observe({type:'callMenu',voices:ttsVoices,engines:{asr:true,zh:true}});
-      dialogue.localReady();
-      observe({type:'workerReady'});
-    });
-    return {ready,exit:exit.promise,end(){dialogue.disconnect();exit.resolve();},
-      async request(item){
-        if(item.type==='memory')return dialogue.editMemory(item);
-        if(item.type==='activity')return {result:dialogue.activity()};
-        assert.equal(item.type,'call');assert.equal(item.action,'desktop-voice');
-        return {result:await dialogue.localCall(item.action)?'ok':'unavailable'};
-      }};
-  }
-  const service=createSupervisor({profiles,root,localRoot,bridge,speech:forbid,onChange:events.emit});
-  const host={root,localRoot,profiles,service,events,offline:false,draining:()=>false};
-  const portal=createPortal(host);
+  const {service,portal,observed,origins,refused,vaults,rows}=await callFixture(root);
   let browser;
   try{
     assert.deepEqual((await service.startAll()).map(s=>s.phase),['running','running']);

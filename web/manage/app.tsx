@@ -1,7 +1,7 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {createPortal} from 'react-dom';
-import {AudioLines,BookHeart,ChartNoAxesColumn,ChevronDown,Check,CircleAlert,CloudOff,Component,Ellipsis,House,
+import {AudioLines,BookHeart,Cat,ChartNoAxesColumn,ChevronDown,Check,CircleAlert,CloudOff,Component,Ellipsis,House,
   LogOut,Menu,MessageCircle,Monitor,Phone,Plus,Power,Settings2,Smartphone,TvMinimal,UsersRound,Video,X,type LucideIcon} from 'lucide-react';
 import {api,command,localLink,message,type Call,type Grant,type Roster,type Session} from './api';
 import {Avatar,Board,Load,Mark,Modal,QR,Spinner,type Tab} from './shared';
@@ -10,12 +10,13 @@ import {ProfilePanel} from './profile';
 import {MemoryPanel} from './memory';
 import {DevicesPanel,QQPanel} from './connections';
 import {SettingsPanel} from './settings';
+import {DesktopPanel} from './desktop';
 import './app.css';
 
 const sections:Record<Tab,[string,LucideIcon]>={
   home:['概览',House],profile:['伙伴管理',UsersRound],memory:['记忆',BookHeart],usage:['用量统计',ChartNoAxesColumn],
   preferences:['偏好设置',Settings2],call:['通话中心',Phone],qq:['QQ 连接',MessageCircle],bili:['B 站',TvMinimal],
-  components:['本地组件',Component],devices:['已配对设备',Smartphone]
+  components:['本地组件',Component],devices:['已配对设备',Smartphone],desktop:['桌宠',Cat]
 };
 let token=location.hash.slice(1);
 if(token||location.search)history.replaceState(null,'','/');
@@ -101,7 +102,8 @@ function Dashboard({me}:{me:Session}){
     <p>请在电脑上确认这个设备的访问范围。</p><button onClick={logout}>退出登录</button></div></div>;
   const can=(grant:Grant)=>!me.remote||me.grants[current.id]?.includes(grant)===true;
   const allowed:Tab[]=['home',...(can('edit')?['profile' as const]:[]),...(can('memory')?['memory' as const]:[]),'usage',
-    ...(can('edit')?['preferences' as const]:[]),...(can('call')||can('edit')?['call' as const]:[])];
+    ...(can('edit')?['preferences' as const]:[]),...(can('call')||can('edit')?['call' as const]:[]),
+    ...(!me.remote&&window.dragonDesktop?['desktop' as const]:[])];
   const tools:Tab[]=me.remote?[]:['qq',...(roster.plugins?.includes('bilibili')?['bili' as const]:[]),'components','devices'];
   function change(id:string,to:Tab='home'){
     if(!leave())return;
@@ -137,7 +139,7 @@ function Dashboard({me}:{me:Session}){
   const s=current.state;
   const pages={home:<Home/>,profile:<ProfilePanel/>,memory:<MemoryPanel/>,usage:<Usage/>,preferences:<SettingsPanel view="preferences"/>,
     call:<SettingsPanel view="call"/>,components:<SettingsPanel view="components"/>,bili:<SettingsPanel view="bili"/>,
-    qq:<QQPanel/>,devices:<DevicesPanel/>};
+    qq:<QQPanel/>,devices:<DevicesPanel/>,desktop:<DesktopPanel/>};
   const nav=(items:Tab[])=>items.map(item=>{
     const [label,Icon]=sections[item];
     return <button className={'navitem '+(item===tab?'active':'')} aria-current={item===tab?'page':undefined} key={item} onClick={()=>navigate(item)}>

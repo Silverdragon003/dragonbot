@@ -100,8 +100,10 @@ export function createSessions({remote,now}){
     return describe(row);
   }
   function revoke(id){
+    return remote&&cancel(id);
+  }
+  function cancel(id){
     sweep();
-    if(!remote)return false;
     for(const [token,row] of tickets)if(row.id===id)return tickets.delete(token);
     return drop([...sessions.values()].find(s=>s.id===id));
   }
@@ -115,5 +117,5 @@ export function createSessions({remote,now}){
     tickets.clear();
     for(const row of sessions.values())drop(row);
   }
-  return {issue,claim,lookup,drop,verifyCsrf,cookie,devices,approve,revoke,active,close};
+  return {issue,claim,lookup,drop,verifyCsrf,cookie,devices,approve,revoke,active,close,cancel};
 }

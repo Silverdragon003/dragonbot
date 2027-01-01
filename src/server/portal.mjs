@@ -72,12 +72,16 @@ export function createPortal(host,options={}){
   async function dispatch(body){
     if(closing)throw fault('closed');
     switch(body?.action){
+      case 'panel-active':return {active:!!local&&(await local).panelActive(body.id)};
+      case 'panel-close':return {closed:!!local&&(await local).panelClose(body.id)};
+      case 'panel-open':
       case 'web':{
         if(!local){
           const server=createManagementHttp(base());
           local=server.listen().then(()=>server,error=>{local=null;throw error;});
         }
-        return {url:(await local).ticket()};
+        const listener=await local;
+        return body.action==='panel-open'?listener.panel():{url:listener.ticket()};
       }
       case 'web-off':{
         const old=local;local=undefined;

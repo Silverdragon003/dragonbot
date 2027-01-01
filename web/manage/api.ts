@@ -6,7 +6,7 @@ export type Profile=Values & {
   id:string,name:string,revision:string,avatar:string,preset:string,greeting:string,enabled:boolean,
   chatSource:Provider,callSource:Provider,auxSource:Provider|'',localAsr:boolean,personality:string,voiceStyle:string
 };
-export type Call={phase:string,desktop?:boolean,video?:boolean,expiresAt?:number,localUrl?:string,phoneUrl?:string,owned?:boolean,matrix?:string[]};
+export type Call={phase:string,desktop?:boolean,video?:boolean,pet?:boolean,wake?:boolean,expiresAt?:number,localUrl?:string,phoneUrl?:string,owned?:boolean,matrix?:string[]};
 export type State={phase:string,run?:string,offline:boolean,running:boolean,issue?:string,apply?:string,stats:Values,call:Call};
 export type Companion={id:string,name:string,greeting:string,avatar:string,preset:string,revision:string,enabled:boolean,
   qqBound:boolean,qqPaused:boolean,chatSource?:Provider,callSource?:Provider,auxSource?:Provider|'',

@@ -97,3 +97,22 @@ body[data-mode=active] #petCall:not([data-open]) #petPill{
 #petPill[data-muted] svg:first-child{color:#ffacb2}
 #petPill svg:last-child{color:#c1bce0}
 #petShare{display:flex;align-items:center;gap:5px;padding-left:8px;border-left:1px solid #ffffff42}
+/* Electron-only device preferences follow the existing dock when it grows. */
+#desktopDevices{
+  width:100%;min-width:0;margin:6px 0 9px;padding:0 8px;
+  border-radius:12px;color:#eeeefe;background:#e4e7ff0c;text-align:left;font-size:14px
+}
+#desktopDevices summary{cursor:pointer;padding:6px 2px;color:#d8d8fc}
+#desktopDevices label{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:10px;margin:4px 0}
+#desktopDevices select{
+  width:100%;min-width:0;max-width:100%;padding:5px;border-radius:7px;
+  background:#262641;color:inherit;border:1px solid #b7b8e443;text-overflow:ellipsis;font:inherit
+}
+#desktopDevices select:disabled{opacity:.65}
+#desktopDevices :focus-visible{outline:2px solid var(--iris);outline-offset:2px}
+#desktopDevices p{font-size:.9em;line-height:1.5;color:var(--muted);padding:2px 0 7px;overflow-wrap:anywhere}
+#listMics{border-radius:9px;margin:3px 0;background:#c8c5ff22;color:#e4e4ff;padding:5px 8px;font-size:.95em}
+#listMics:enabled:hover{background:#c8c5ff3d}
+#petCall #desktopDevices{font-size:12px;padding:0 5px}
+#petCall #petDock:has(#desktopDevices[open]){overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+body[data-mode=active] #petCall:not([data-open]) #desktopDevices{display:none}

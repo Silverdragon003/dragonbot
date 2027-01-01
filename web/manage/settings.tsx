@@ -177,7 +177,7 @@ export function SettingsPanel({view}:Props){
         <b>{{opening:'正在准备…',ready:'等待接听',connecting:'正在连接…',active:'通话中'}[invite.phase]}</b>
         {invite.matrix&&!me.remote&&<QR matrix={invite.matrix}/>}
         <div className="btn-row">{url&&<a href={url} target="_blank" rel="noopener noreferrer" className="button primary">打开接听页<ExternalLink/></a>}
-          {(!me.remote||invite.owned)&&<button className="danger" onClick={()=>call('end')}>{invite.phase==='active'?'挂断电话':'取消邀请'}</button>}</div>
+          {invite.pet||invite.wake?<p>请在桌宠或托盘里控制这通电话。</p>:(!me.remote||invite.owned)&&<button className="danger" onClick={()=>call('end')}>{invite.phase==='active'?'挂断电话':'取消邀请'}</button>}</div>
       </div>:<>
         <div className="btn-row section-pad">
           {!me.remote&&<><button disabled={!ok} className="primary" onClick={()=>call('desktop-voice')}><Phone/>语音通话</button>

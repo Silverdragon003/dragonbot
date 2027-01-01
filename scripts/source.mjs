@@ -34,7 +34,7 @@ export function checkPath(path) {
         /^(?:node_modules|local|dist|__pycache__|cache|logs|models|data|recordings)$/i.test(p)) ||
       !(assets.has(path) || path === 'src/memory/engine/BGE-LICENSE.txt' ||
         path === 'voice/style-presets.json' || path === 'scripts/source-files.json' || /^scripts\/setup\/(?:models\.json|asr-lock\.json|pypi-files\.json|requirements-(?:zh|ja|breeze)\.txt)$/.test(path) ||
-        /^src\/memory\/engine\/package(?:-lock)?\.json$/.test(path) ||
+        /^(?:src\/memory\/engine|desktop\/electron)\/package(?:-lock)?\.json$/.test(path) ||
         /^web\/manage\/(?:package(?:-lock)?\.json|tsconfig\.json|[a-zA-Z0-9_/-]+\.tsx?)$/.test(path) ||
         /\.(?:md|mjs|js|html|css|py|ps1|xaml)$/.test(path))) {
     throw Error('不允许导出的路径 ' + path);

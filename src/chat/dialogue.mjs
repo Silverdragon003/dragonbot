@@ -368,7 +368,7 @@ export function createDialogue({owner,setOwner,send,discovery,scheduler,openRece
   // Keep this capability off the wire to the call client and out of the vault.
   const remoteInvites=new WeakMap();
   async function localCall(action,deviceTicket){
-    if(deviceTicket!==undefined&&(typeof deviceTicket!=='string'||!deviceTicket||!['new','end'].includes(action)))return false;
+    if(deviceTicket!==undefined&&(typeof deviceTicket!=='string'||!deviceTicket||!['new','end','desktop-pet','desktop-wake'].includes(action)))return false;
     if(action==='end'){
       if(deviceTicket!==undefined&&remoteInvites.get(voice?.inviteSignal)!==deviceTicket)return false;
       stopCall();return true;

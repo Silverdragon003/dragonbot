@@ -24,14 +24,22 @@ function publish({root,protection},name,key){
     if(st?.isFile()&&st.size===data.length&&data.equals(readFileSync(path)))unlinkSync(path);
   };
 }
-function recover({root,protection}){
+function recover({root,protection},cache){
   try{
     const file=record(root),st=lstatSync(file);
     if(!st.isFile()||st.nlink!==1||st.size>8192||(!windows&&(st.mode&0o077)))throw fault('unsafe');
-    const secret=JSON.parse(protection.open(readFileSync(file)).toString());
+    const bytes=readFileSync(file);
+    if(cache?.bytes?.equals(bytes))return cache.secret;
+    const plain=protection.open(bytes);
+    let secret;
+    try{secret=JSON.parse(plain.toString());}finally{if(plain!==bytes)plain.fill(0);}
     if(secret.version!==1||![secret.name,secret.key].every(x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x)))throw fault('offline');
+    if(cache)Object.assign(cache,{bytes,secret});
     return secret;
-  }catch{throw fault('offline');}
+  }catch{
+    if(cache)cache.bytes=cache.secret=undefined;
+    throw fault('offline');
+  }
 }
 // One private client request per pipe, with a fresh challenge in both
 // directions. Neither the wrapping key nor the pipe secret travels on IPC.
@@ -92,9 +100,10 @@ export async function openControl({root,protection=createProtection({root}),disp
     return {close};
   }catch(e){await close();throw e;}
 }
-export async function sendControl({root,env=process.env,protection=createProtection({root,env})},body){
-  const {name,key}=recover({root,protection}),challenge=hex();
+async function exchange({name,key},body,sockets){
+  const challenge=hex();
   const socket=createConnection(address(name));
+  sockets?.add(socket);
   socket.on('error',()=>socket.destroy()).setTimeout(125000,()=>socket.destroy()).setEncoding('utf8');
   try{
     const {nonce}=await line(socket,1024);
@@ -104,5 +113,27 @@ export async function sendControl({root,env=process.env,protection=createProtect
     if(!valid(tag(key,'response',nonce,challenge,result),proof))throw fault('protocol');
     if(!result.ok)throw fault(issue(result));
     return result.value;
-  }finally{socket.destroy();}
+  }finally{sockets?.delete(socket);socket.destroy();}
+}
+export async function sendControl({root,env=process.env,protection=createProtection({root,env})},body){
+  return exchange(recover({root,protection}),body);
+}
+
+// Desktop polling reuses only the unwrapped record for this one client.
+// Check the protected bytes and file permissions on every request. A host
+// restart rotates the record, and every connection still uses fresh nonces.
+export function createControlClient({root,env=process.env,protection=createProtection({root,env})}){
+  const cache={},sockets=new Set();
+  let closed=false;
+  return {
+    async send(body){
+      if(closed)throw fault('closed');
+      return exchange(recover({root,protection},cache),body,sockets);
+    },
+    close(){
+      closed=true;
+      cache.bytes=cache.secret=undefined;
+      for(const socket of sockets)socket.destroy();
+    }
+  };
 }

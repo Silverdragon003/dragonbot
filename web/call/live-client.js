@@ -321,6 +321,7 @@ function note(){
   const screen=videoSource==='screen',camera=videoSource==='camera';
   const available=desktop&&typeof navigator.mediaDevices?.getDisplayMedia==='function';
   $('camera').disabled=!enabled||!!camBusy;
+  window.AstraDevices?.camera(enabled,!!camBusy,camera);
   $('flip').disabled=!!camBusy||!camera;
   $('camera').setAttribute('aria-pressed',String(camera));
   say('camText',camera?'关镜头':screen?'切回镜头':'开镜头');
@@ -425,7 +426,8 @@ function videoMuted(track){
 }
 async function cameraStream(desired,flip,current){
   const facingMode=flip?{exact:desired}:{ideal:desired};
-  const get=video=>navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode,...video}});
+  const lensChoice=globalThis.window?.AstraDevices?.video()??{facingMode};
+  const get=video=>navigator.mediaDevices.getUserMedia({audio:false,video:{...lensChoice,...video}});
   // Keep the WebRTC sender's bandwidth and frame rate unchanged. Sampled
   // calls only upload stills, so prefer a full native field of view there.
   if(!subscription&&!localAsr)return get({
@@ -437,7 +439,7 @@ async function cameraStream(desired,flip,current){
     catch(e){
       // Some virtual cameras expose only scaled modes. Never ask again on a
       // permission failure or silently switch lenses when the target is absent.
-      if(e.name!=='OverconstrainedError'||e.constraint==='facingMode'||!current()||
+      if(e.name!=='OverconstrainedError'||e.constraint==='facingMode'||(lensChoice.deviceId&&e.constraint==='deviceId')||!current()||
           document.visibilityState!=='visible')throw e;
     }
   }
@@ -517,6 +519,7 @@ async function openVideo(kind,{desired=lens,flip=false,manual=false}={}){
       camProblem=denied?(sharing?'未共享屏幕，镜头仍开启':'未共享屏幕，语音仍在继续'):
         e.name==='NotReadableError'?'系统无法读取这个窗口，请换个窗口试试':'无法共享屏幕，请换个窗口或标签页再试';
     }else camProblem=e.name==='NotAllowedError'?'未获摄像头权限，语音仍在继续':
+      window.AstraDevices&&e.constraint==='deviceId'?'所选摄像头已不可用，请在「通话设备」中重新选择':
       desktop&&e.name==='NotFoundError'?'没找到摄像头，语音仍在继续。连接后点「开镜头」重试':
       desktop&&e.name==='NotReadableError'?'摄像头可能被占用，语音仍在继续。稍后点「开镜头」重试':
       flip?'没能切换镜头，已停止分享':'无法打开镜头，语音仍在继续';
@@ -1044,6 +1047,7 @@ document.addEventListener('fullscreenchange',syncFullscreen);
 
 function setMode(m,msg){
   document.body.dataset.mode=m;
+  if(desktop)window.AstraDevices?.mode(m);
   syncFullscreen();
   if(m==='ready'||m==='dialing'){
     const video=m==='ready'?cameraDefault:joinWithVideo;
@@ -1432,7 +1436,7 @@ async function attachMicrophone(own,stream){
   if(own!==serial)bridge.close();else micBridge=bridge;
 }
 async function dial(fromWake=false){
-  if(mode()!=='ready'||document.visibilityState!=='visible')return;
+  if(mode()!=='ready'||document.visibilityState!=='visible'||window.AstraDevices?.busy)return;
   if(Date.now()>=expiry)return finish('邀请已过期');
   if(!navigator.mediaDevices?.getUserMedia||(!localAsr&&!window.RTCPeerConnection)){
     if(desktop)return statusLine('请将 Edge 或 Chrome 设为默认浏览器后重新拨打');
@@ -1456,7 +1460,7 @@ async function dial(fromWake=false){
     // Recording itself still waits for an accepted, visible call.
     if(pendingRecording!=='off')recorder?.prepare(ctx);
     const stream=await navigator.mediaDevices.getUserMedia({video:false,audio:{
-      echoCancellation:true,noiseSuppression:true,autoGainControl:true
+      echoCancellation:true,noiseSuppression:true,autoGainControl:true,...window.AstraDevices?.audio()
     }});
     if(own!==serial){stream.getTracks().forEach(t=>t.stop());return;}
     localStream=stream;
@@ -1592,6 +1596,7 @@ function sessionFailure(e){
     quota:'通话 API 暂时受限，请检查额度或稍后再试',service:'通话服务暂时不可用'})[e.reason]||'这次没能接通');
 }
 function desktopError(e){
+  if(globalThis.window?.AstraDevices&&e.constraint==='deviceId')return '所选麦克风已不可用，请在「通话设备」中重新选择。';
   if(e.message==='gesture')return '浏览器需要你点一下「开始语音通话」才能打开声音。';
   if(e.name==='NotFoundError'||e.message==='microphone')return '没找到麦克风。接上带麦克风的摄像头或耳机后，再点开始。';
   if(e.name==='NotAllowedError')return '请在浏览器和 Windows 中允许使用麦克风，再点开始。';

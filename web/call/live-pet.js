@@ -3,7 +3,7 @@
 // The desktop host sets the flag before navigation. A URL parameter, a
 // copied invitation or a normal browser must never activate this bridge.
 (()=>{
-  const host=window.chrome?.webview;
+  const host=window.chrome?.webview??window.dragonPetBridge;
   if(!host||window.__dragonPet!==true||window.top!==window||
       location.origin!=='http://127.0.0.1:5200'||location.pathname!=='/')return;
 
