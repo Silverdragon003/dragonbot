@@ -1,5 +1,5 @@
 import {existsSync,readFileSync} from 'node:fs';
-import {join} from 'node:path';
+import {join,relative} from 'node:path';
 import {contained,download,ensureDir,regular,run,save,unpack} from './files.mjs';
 import {installDeps} from './npm.mjs';
 
@@ -39,7 +39,11 @@ export async function installElectron(stage,local){
   const dist=join(home,'dist');
   ensureDir(dist);
   const tar=process.env.SystemRoot&&join(process.env.SystemRoot,'System32','tar.exe');
-  if(tar&&existsSync(tar))run(tar,['-xf',zip,'-C',dist],{label:'解压 Electron'});
+  // Some Windows tar builds convert argument paths to the system code page.
+  // Pass the Unicode working directory via CreateProcess and only ASCII to tar.
+  const archive=relative(dist,zip);
+  if(tar&&existsSync(tar)&&/^[\x20-\x7e]+$/.test(archive))
+    run(tar,['-xf',archive],{cwd:dist,label:'解压 Electron'});
   else await unpack(zip,file=>contained(dist,file));
   save(join(home,'path.txt'),'electron.exe');
   if(!electronReady(stage))throw Error('Electron 解压不完整，已保留原环境。');

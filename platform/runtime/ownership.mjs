@@ -1,4 +1,5 @@
 import {spawn} from 'node:child_process';
+import {systemShell} from '../windows/powershell.mjs';
 import {closeSync,lstatSync,mkdirSync,openSync,readdirSync,readFileSync,realpathSync,writeFileSync} from 'node:fs';
 import {basename,dirname,isAbsolute,join,parse,resolve} from 'node:path';
 import {createInterface} from 'node:readline';
@@ -123,7 +124,7 @@ async function legacyLock(root,kind,lost){
   env.DRAGONBOT_LOCK_ROOT=root;
   env.DRAGONBOT_LOCK_KIND=kind;
   env.DRAGONBOT_LOCK_HELPER=fileURLToPath(new URL('../windows/ownership.ps1',import.meta.url));
-  const child=spawn(join(env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe'),
+  const child=spawn(systemShell(),
     ['-NoLogo','-NoProfile','-NonInteractive','-Command','& ([ScriptBlock]::Create([IO.File]::ReadAllText($env:DRAGONBOT_LOCK_HELPER)))'],
     {env,stdio:['pipe','pipe','ignore'],windowsHide:true});
   const ready=Promise.withResolvers(),ended=Promise.withResolvers();

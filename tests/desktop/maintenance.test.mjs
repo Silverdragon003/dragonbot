@@ -1,7 +1,8 @@
+import {systemShell} from '../../platform/windows/powershell.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {mkdirSync,mkdtempSync,readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
+import {mkdirSync,mkdtempSync,readFileSync,readdirSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
 import {dirname,join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {maintenance} from '../../apps/desktop/maintenance.mjs';
@@ -62,14 +63,14 @@ test('Windows creates and replaces a real Unicode shell link in a private folder
   {skip:process.platform!=='win32'},async t=>{
     const root=temporary(t),desktop=join(root,'桌面'),node=process.execPath;
     mkdirSync(desktop);
-    const dir=join(root,'apps','desktop');
+    const dir=join(realpathSync.native(root),'apps','desktop');
     const exe=put(dir,'node_modules/electron/dist/electron.exe');
     put(dir,'main.mjs');put(root,'assets/astra.ico');
     const options={root,node,desktop};
     assert.equal(await desktopShortcut(options),'DragonBot');
     assert.equal(await desktopShortcut(options),'DragonBot');
     const file=join(desktop,'DragonBot.lnk');
-    const info=execFileSync(join(process.env.SystemRoot,'System32/WindowsPowerShell/v1.0/powershell.exe'),
+    const info=execFileSync(systemShell(),
       ['-NoProfile','-NonInteractive','-Command',
         '. ([ScriptBlock]::Create([IO.File]::ReadAllText($env:TEST_LINK_LIBRARY))); $x=Get-DragonShortcut $env:TEST_LINK_FILE; [Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($x|ConvertTo-Json -Compress))))'],
       {env:{...process.env,TEST_LINK_LIBRARY:join(projectRoot,'platform/windows/shortcuts.ps1'),TEST_LINK_FILE:file},windowsHide:true,encoding:'utf8'});

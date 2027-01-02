@@ -1,8 +1,8 @@
 import {spawnSync} from 'node:child_process';
-import {join} from 'node:path';
+import {systemShell} from './powershell.mjs';
 
 export function windows(locked){
-  const exe=join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
+  const exe=systemShell();
   const allowed=/^(path|systemroot|windir|systemdrive|comspec|pathext|temp|tmp|userprofile|localappdata|appdata|programdata|programfiles(?:\(x86\))?)$/i;
   const env=Object.fromEntries(Object.entries(process.env).filter(([name])=>allowed.test(name)));
   // Batch all changed records into one local CurrentUser call. This matches

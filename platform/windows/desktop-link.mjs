@@ -1,13 +1,16 @@
 import {execFile} from 'node:child_process';
-import {lstatSync,readFileSync} from 'node:fs';
+import {lstatSync,readFileSync,realpathSync} from 'node:fs';
 import {basename,isAbsolute,join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {projectRoot} from '../paths.mjs';
+import {systemShell} from './powershell.mjs';
 
 // Called by setup and the Electron main process only. No renderer-supplied
 // paths, shell substitutions, saved credentials or startup-folder writes.
 export async function desktopShortcut({root=projectRoot,node=process.execPath,desktop}={}){
-  root=resolve(root);
+  // Windows Installer and runner TEMP can use an 8.3 alias. IShellLink
+  // expands it on save, so compare against the same canonical path.
+  root=realpathSync.native(resolve(root));
   const dir=join(root,'apps','desktop'),target=join(dir,'node_modules','electron','dist','electron.exe');
   const icon=join(root,'assets','astra.ico');
   const exists=file=>lstatSync(file,{throwIfNoEntry:false})?.isFile();
@@ -34,7 +37,7 @@ export async function desktopShortcut({root=projectRoot,node=process.execPath,de
   env.DRAGONBOT_ENTRY=fileURLToPath(new URL('./desktop-link.ps1',import.meta.url));
   env.DRAGONBOT_LINKS=fileURLToPath(new URL('./shortcuts.ps1',import.meta.url));
   return new Promise((accept,reject)=>{
-    const child=execFile(join(env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe'),
+    const child=execFile(systemShell(),
       ['-NoProfile','-NoLogo','-NonInteractive','-Command','& ([ScriptBlock]::Create([IO.File]::ReadAllText($env:DRAGONBOT_ENTRY)))'],
       {windowsHide:true,timeout:30000,env},(error,out)=>{
         const name=out.trim();

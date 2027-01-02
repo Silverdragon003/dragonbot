@@ -1,3 +1,4 @@
+import {systemShell} from '../../platform/windows/powershell.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
@@ -61,7 +62,7 @@ function shortcut({base,path},target='',args=''){
   ].join('\n');
   const env={SystemRoot:process.env.SystemRoot,windir:process.env.SystemRoot,TEMP:base,TMP:base,APPDATA:base,LOCALAPPDATA:base,
     HELPER:fileURLToPath(new URL('../../platform/windows/shortcuts.ps1',import.meta.url)),LINK:path,TARGET:target,ARGS:args};
-  const result=spawnSync(join(env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe'),
+  const result=spawnSync(systemShell(),
     ['-NoProfile','-NonInteractive','-Command',code],{env,windowsHide:true,encoding:'utf8',timeout:20000});
   assert.equal(result.status,0,result.stderr);
   return JSON.parse(Buffer.from(result.stdout,'base64').toString('utf8'));

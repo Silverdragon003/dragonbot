@@ -102,11 +102,18 @@ jobs:
         run: |
           cd dist/client/DragonBot-*-desktop
           if [[ "$RUNNER_OS" == Linux ]]; then
-            # Use the runner's existing Chrome sandbox. The Electron ZIP
-            # extracts as a normal user, so its SUID helper cannot be used.
-            sandbox=/opt/google/chrome/chrome-sandbox
-            test -u "$sandbox" && test -x "$sandbox" && test "$(stat -c %u "$sandbox")" = 0 || exit 1
-            ln -sf "$sandbox" apps/desktop/node_modules/electron/dist/chrome-sandbox
+            # The non-root ZIP extraction cannot preserve the Linux SUID
+            # sandbox. Only on this disposable runner, stage the helper in a
+            # root-owned directory and verify it before granting its mode.
+            # Hash of chrome-sandbox in electron-v45.8.3-linux-x64.zip.
+            dist=apps/desktop/node_modules/electron/dist
+            helper=$(sudo mktemp -d /usr/local/lib/db3-sandbox.XXXXXXXX)
+            trap 'sudo rm -f "$helper/chrome-sandbox"; sudo rmdir "$helper"' EXIT
+            sudo install -o root -g root -m 0755 "$dist/chrome-sandbox" "$helper/chrome-sandbox"
+            sudo chmod 0755 "$helper"
+            echo "f16e2562837856845cfc8ebf4aa7f78b57fdadc6b69130509b1db87ce5d2f869  $helper/chrome-sandbox" | sha256sum -c -
+            sudo chmod 4755 "$helper/chrome-sandbox"
+            ln -sf "$helper/chrome-sandbox" "$dist/chrome-sandbox"
             xvfb-run -a node scripts/check-desktop-media.mjs
             xvfb-run -a node scripts/check-desktop.mjs
           else

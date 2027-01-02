@@ -215,6 +215,7 @@
   "platform/windows/legacy-startup.ps1",
   "platform/windows/login.mjs",
   "platform/windows/ownership.ps1",
+  "platform/windows/powershell.mjs",
   "platform/windows/protection.mjs",
   "platform/windows/shortcuts.ps1",
   "plugins/bilibili/bili-catalog.mjs",

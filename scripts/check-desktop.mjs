@@ -108,13 +108,24 @@ async function run(electron){
   let trayMenu;
   const trayFactory=()=>Object.assign(new EventEmitter(),{setToolTip(){},setContextMenu(menu){trayMenu=menu;},destroy(){}});
   async function snapshot(win,name){
-    win.webContents.invalidate();
-    await win.webContents.capturePage(undefined,{stayHidden:true});
+    // A hidden WebContents may have no Viz surface yet, particularly when
+    // macOS has just resized a transparent window. Require an actual frame.
+    async function frame(){
+      for(let attempt=0;attempt<12;attempt++){
+        win.webContents.invalidate();
+        await delay(100);
+        try{
+          const image=await win.webContents.capturePage(undefined,{stayHidden:true});
+          if(!image.isEmpty())return image;
+        }catch(error){
+          if(error.message!=='UnknownVizError')throw error;
+        }
+      }
+      throw Error('Could not capture a frame for '+name);
+    }
+    await frame();
     await delay(name==='desktop'?1150:235);
-    win.webContents.invalidate();
-    await delay(100);
-    const image=await win.webContents.capturePage(undefined,{stayHidden:true});
-    assert(!image.isEmpty());
+    const image=await frame();
     write(join(dir,name+'.png'),image.resize({width:win.getContentBounds().width,quality:'best'}).toPNG());screenshots.push(name);
   }
   function measure(label){

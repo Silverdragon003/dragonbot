@@ -1,4 +1,5 @@
 import {spawnSync} from 'node:child_process';
+import {systemShell} from './powershell.mjs';
 import {randomUUID} from 'node:crypto';
 import {mkdirSync,realpathSync,renameSync,unlinkSync,writeFileSync} from 'node:fs';
 import {basename,dirname,join} from 'node:path';
@@ -11,7 +12,7 @@ function shell(request){
     if(process.env[name])env[name]=process.env[name];
   env.DRAGONBOT_STARTUP=fileURLToPath(new URL('./legacy-startup.ps1',import.meta.url));
   env.DRAGONBOT_SHORTCUTS=fileURLToPath(new URL('./shortcuts.ps1',import.meta.url));
-  const reply=spawnSync(join(env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe'),
+  const reply=spawnSync(systemShell(),
     ['-NoLogo','-NoProfile','-NonInteractive','-Command','& ([ScriptBlock]::Create([IO.File]::ReadAllText($env:DRAGONBOT_STARTUP)))'],
     {env,windowsHide:true,timeout:30000,encoding:'utf8',maxBuffer:2*1024*1024,
       input:Buffer.from(JSON.stringify(request)).toString('base64')+'\n'});

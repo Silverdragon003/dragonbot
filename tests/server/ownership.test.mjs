@@ -1,3 +1,4 @@
+import {systemShell} from '../../platform/windows/powershell.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import subprocess,{spawn} from 'node:child_process';
@@ -153,7 +154,7 @@ $names=@(Get-DragonOwnershipNames $env:TEST_ROOT 'portable')
 if($names[0] -cne ($env:TEST_MUTEX+'_'+$env:TEST_DIGEST) -or $names[1] -cne $env:TEST_MUTEX){throw 'wrong mutex'}
 Enter-DragonLegacyRoot $env:TEST_ROOT $env:TEST_KIND
 `;
-    const guard=kind=>spawnFixture(t,join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe'),
+    const guard=kind=>spawnFixture(t,systemShell(),
       ['-NoLogo','-NoProfile','-NonInteractive','-Command',code],base,{TEST_MUTEX:name,TEST_DIGEST:digest,
         TEST_ROOT:root,TEST_KIND:kind,TEST_HELPER:fileURLToPath(new URL('../../platform/windows/ownership.ps1',import.meta.url))});
     const owner=guard('portable');
@@ -206,7 +207,7 @@ test('Windows bridge refuses other sessions and orphan writers, retaining the ol
       check();
       assert.equal((await lost.promise).code,'unsafe');
       // Probe only the synthetic updater mutex from a different process.
-      const probe=()=>original(join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe'),
+      const probe=()=>original(systemShell(),
         ['-NoProfile','-NonInteractive','-Command',"$m=[Threading.Mutex]::new($false,$env:TEST_MUTEX);if($m.WaitOne(0)){$m.ReleaseMutex();exit 1}"],
         {windowsHide:true,env:{SystemRoot:process.env.SystemRoot,TEST_MUTEX:mutex}});
       assert.equal((await once(probe(),'close'))[0],0);
