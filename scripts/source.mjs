@@ -9,7 +9,7 @@ import {projectRoot,silverDragon,blueWhale} from '../platform/paths.mjs';
 export const ciWorkflow = '.github/workflows/test.yml';
 const allowedRoots = new Set([
   '.gitattributes', '.gitignore', 'README.md', 'LICENSE', 'config.example.json',
-  'package.json', 'package-lock.json', '安装环境.cmd', '启动 DragonBot.cmd'
+  'package.json', 'package-lock.json', '安装环境.cmd', '启动 DragonBot.cmd', '更新 DragonBot.cmd'
 ]);
 const allowedFolders = new Set([
   'apps', 'assets', 'core', 'docs', 'platform', 'plugins', 'providers', 'presets', 'scripts', 'sdk', 'tests'

@@ -1,4 +1,4 @@
-# Unicode shell links for inspecting and restoring external 2.x installations.
+# Unicode shell links for the desktop and login entries.
 function New-DragonShellLink {
     if(!('DragonBot.ShellLink' -as [type])){
         Add-Type -TypeDefinition @'
@@ -43,12 +43,15 @@ namespace DragonBot {
             return new[]{path.ToString(),args.ToString()};
         }
         public void Save(string file,string target,string args,string icon,string description) {
+            Save(file,target,args,icon,description,System.IO.Path.GetDirectoryName(target),7);
+        }
+        public void Save(string file,string target,string args,string icon,string description,string cwd,int show) {
             link.SetPath(target);
-            link.SetWorkingDirectory(System.IO.Path.GetDirectoryName(target));
+            link.SetWorkingDirectory(cwd);
             link.SetArguments(args);
             link.SetIconLocation(icon,0);
             link.SetDescription(description);
-            link.SetShowCmd(7);
+            link.SetShowCmd(show);
             ((IPersistFile)link).Save(file,true);
         }
     }

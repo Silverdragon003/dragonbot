@@ -28,7 +28,7 @@ export function localLock(lock,stage,root=depot){
   return copy;
 }
 
-function ready(root,lock){
+export function ready(root,lock){
   try{
     const modules=join(root,'node_modules');
     if(!lstatSync(modules).isDirectory())return false;

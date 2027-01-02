@@ -19,9 +19,10 @@ const write=(dir,file,bytes)=>{
   writeFileSync(join(dir,file),bytes,{flag:'wx',mode:0o644});
 };
 const shared=new Set(['LICENSE','config.example.json','scripts/dragonbot.mjs','scripts/check-headless.mjs',
-  'docs/3.0-Core.md','scripts/check-core.mjs','docs/THIRD_PARTY_NOTICES.md','docs/3.0-后台与切换.md','docs/3.0-Web管理.md','docs/3.0-跨平台.md']);
+  'docs/3.0-Core.md','scripts/check-core.mjs','docs/THIRD_PARTY_NOTICES.md','docs/3.0-后台与切换.md','docs/3.0-Web管理.md','docs/3.0-跨平台.md',
+  'docs/3.0-桌面预览.md','docs/更新说明.md']);
 const desktopFiles=new Set(['scripts/desktop.mjs','scripts/call-fixture.mjs','scripts/call-timing-fixture.mjs','scripts/check-desktop.mjs',
-  'scripts/check-desktop-media.mjs','docs/3.0-桌面预览.md']);
+  'scripts/check-desktop-media.mjs']);
 function selected(path,kind){
   if(kind==='container'&&path.endsWith('.ps1'))return false;
   if(/^(apps\/(?:call|server)|assets|core|platform|plugins|presets|providers|sdk)\//.test(path)||shared.has(path))return true;

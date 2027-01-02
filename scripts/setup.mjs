@@ -2,6 +2,8 @@ import {createInterface} from 'node:readline';
 import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {projectRoot} from '../platform/paths.mjs';
+import {claimInstallation} from '../platform/runtime/install-lock.mjs';
+import {desktopShortcut} from '../platform/windows/desktop-link.mjs';
 import {components,installComponent} from './setup/components.mjs';
 import {npmRunner,pinRuntime} from './setup/npm.mjs';
 import {installBase,supportedNode} from './setup/desktop.mjs';
@@ -22,6 +24,7 @@ const help=[
   '  --default                基础环境、向量记忆、手机隧道、FFmpeg、银龙、SenseVoice 和大肥鱼',
   '                           可叠加其他选项，如 --default --breeze-int4 --ja',
   '  --basic                  仅安装 3.0 后台、Web 管理页和 Electron 桌面端',
+  '  --no-shortcut            跳过创建桌面快捷方式',
   '  --check                  仅检查，不安装',
   '  --repair                 重新安装所选 npm 依赖',
   '  --source cn              源码包默认国内镜像优先，可换 auto、official 或 offline',
@@ -52,6 +55,10 @@ const prompts={
 const clean=value=>value.trim().replace(/^"(.*)"$/,'$1').replace(/^'(.*)'$/,'$1').trim();
 
 export function parseArgs(args){
+  if(args.includes('--no-shortcut')){
+    if(args.indexOf('--no-shortcut')!==args.lastIndexOf('--no-shortcut'))throw Error('请勿重复指定 --no-shortcut');
+    return {...parseArgs(args.filter(a=>a!=='--no-shortcut')),noShortcut:true};
+  }
   const source=args.indexOf('--source');
   if(source>=0){
     if(!args[source+1]?.trim()||args.lastIndexOf('--source')!==source)throw Error('--source 需要一个下载源');
@@ -220,7 +227,7 @@ async function main(){
   if(process.platform!=='win32'||process.arch!=='x64'||!supportedNode())
     throw Error('安装器需要 Windows x64 和 64 位 Node.js 22.13 或更高版本（含 npm）。');
   const mode=plan.source??sourceMode();
-  if(plan.menu)plan=await promptPlan(mode);
+  if(plan.menu)plan={...await promptPlan(mode),noShortcut:plan.noShortcut};
   if(plan.cancel){console.log('已退出。');return;}
   const local=join(projectRoot,'local');
   const doctor=()=>run(process.execPath,[join(projectRoot,'scripts','doctor.mjs'),...(plan.check?[]:['--compact'])],
@@ -229,6 +236,10 @@ async function main(){
     try{doctor();}catch{console.error('环境检查未通过，请先处理上面的缺少项。');process.exitCode=1;}
     return;
   }
+  const release=claimInstallation(projectRoot,true);
+  try{await install(plan,local,mode,doctor);}finally{release();}
+}
+async function install(plan,local,mode,doctor){
   process.env.DRAGONBOT_SOURCE=plan.source??mode;
   console.log('本次下载源 · '+sourceNames[process.env.DRAGONBOT_SOURCE]);
   console.log('\n配置基础环境 · Node.js '+process.version);
@@ -240,6 +251,14 @@ async function main(){
   let healthy=true;
   try{doctor();}catch{healthy=false;}
   console.log('\n'+(healthy?'基础环境已就绪。双击「启动 DragonBot.cmd」打开 3.0 桌面端。':'基础检查未通过，请先处理上面的缺少项。'));
+  if(healthy){
+    const {rememberSource}=await import('./update/archive.mjs');
+    rememberSource(projectRoot);
+    if(!plan.noShortcut){
+      try{console.log('桌面快捷方式已就绪 · '+await desktopShortcut());}
+      catch{console.warn('未能创建桌面快捷方式。可先用启动脚本打开面板，再到「偏好设置」重建。');}
+    }
+  }
   for(const {name,ok,detail} of results)console.log('  '+(ok?'✓ ':'× ')+name+'  '+detail);
   if(results.some(r=>r.ok&&r.key==='ja'))
     console.log('到「通话中心」选「日语」，点「合成试听」听一句问候。已有声线选择会保留。');

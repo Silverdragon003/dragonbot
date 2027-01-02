@@ -1,8 +1,8 @@
 import {useCallback,useEffect,useRef,useState,type ReactNode} from 'react';
-import {Globe,LogOut,Mic,MonitorPlay,Search,Video,type LucideIcon} from 'lucide-react';
+import {ArrowUpRightSquare,CloudDownload,Globe,LogOut,Mic,MonitorPlay,Search,Video,type LucideIcon} from 'lucide-react';
 import {type Settings,type Values} from './api';
 import {Card,Spinner,Switch,useBoard} from './shared';
-import type {Login} from './desktop';
+import type {Installation,Login} from './desktop';
 import './preferences.css';
 
 type Props={settings:Settings,busy:boolean,save:(name:string,value:Values[string])=>void};
@@ -80,6 +80,58 @@ function CallPermission({camera=false}:{camera?:boolean}){
   </Row>;
 }
 
+function InstallationPreferences(){
+  const desk=window.dragonDesktop!,{flash}=useBoard();
+  const [info,setInfo]=useState<Installation>(),[finding,setFinding]=useState(false);
+  const [creating,setCreating]=useState(false),[status,setStatus]=useState(''),[offer,setOffer]=useState(false);
+  useEffect(()=>{
+    let current=true;
+    desk.installation?.().then(result=>{if(current&&result.ok)setInfo(result.value);}).catch(()=>{});
+    return ()=>{current=false;};
+  },[desk]);
+  if(!info)return null;
+  const dev=info.channel==='dev';
+  async function check(){
+    setFinding(true);setOffer(false);setStatus('');
+    try{
+      const result=await desk.checkUpdate();
+      if(!result.ok){
+        if(result.code==='rateLimit'){setStatus('GitHub 请求较多，请稍后再试。');return;}
+        throw Error();
+      }
+      if(result.value.available){
+        setOffer(true);
+        setStatus('发现更新 '+result.value.target+(info?.windows?'。停止后台并退出后，双击「更新 DragonBot.cmd」。':'。请按更新说明重新构建。'));
+      }else setStatus(dev?'已与开发分支同步。':'暂无更新的 3.x 正式版。');
+    }catch{setStatus('检查失败，请确认网络连接或运行更新脚本查看详情。');}
+    finally{setFinding(false);}
+  }
+  async function create(){
+    setCreating(true);
+    try{
+      const result=await desk.createShortcut();
+      if(!result.ok)throw Error();
+      flash('桌面快捷方式「'+result.value+'」已就绪。');
+    }catch{flash('请检查桌面权限和同名快捷方式。',true);}
+    finally{setCreating(false);}
+  }
+  async function locate(){
+    try{if(!(await desk.locateUpdate()).ok)throw Error();}catch{flash('未找到更新脚本，请检查安装目录。',true);}
+  }
+  return <>
+    {info.windows&&<Row icon={ArrowUpRightSquare} title="桌面快捷方式" hint="从桌面打开这份 DragonBot。">
+      <button type="button" className="plain" disabled={creating} onClick={create}>{creating?'正在创建…':'重建快捷方式'}</button>
+    </Row>}
+    <Row icon={CloudDownload} title={'DragonBot '+info.version}
+      hint={(dev?'开发版 · dev/3.0':'正式版 · GitHub Release')+(status?'　'+status:'')}>
+      {info.checkable?<div className="update-actions" aria-live="polite">
+        {offer&&info.windows&&<button type="button" className="plain" onClick={locate}>定位脚本</button>}
+        <button type="button" className="plain" disabled={finding} onClick={check}>{finding?'正在检查…':'检查更新'}</button>
+      </div>:<span className="tag">独立预览包</span>}
+    </Row>
+  </>;
+}
+
 export function ApplicationPreferences(){
   const {flash,roster}=useBoard(),desk=window.dragonDesktop!;
   const [entry,setEntry]=useState<Login>(),[working,setWorking]=useState(false),[error,setError]=useState('');
@@ -126,6 +178,7 @@ export function ApplicationPreferences(){
       </Row>}
     <CallPermission/>
     <CallPermission camera/>
+    <InstallationPreferences/>
     <div className="pref-exit">
       <b>应用</b>
       <button className="plain danger" disabled={working} onClick={()=>change()}><LogOut/>停止并退出</button>

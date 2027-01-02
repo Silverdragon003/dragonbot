@@ -46,6 +46,9 @@ for (const [name, agent] of [['undici', 'ProxyAgent'], ['https-proxy-agent', 'Ht
   report(name, ok, windows?basic:'请运行 npm ci --ignore-scripts', true);
 }
 for (const name of ['scripts/dragonbot.mjs', 'scripts/desktop.mjs', 'scripts/start.ps1', 'platform/windows/shortcuts.ps1', 'apps/desktop/main.mjs', 'apps/desktop/launcher.mjs',
+                    '更新 DragonBot.cmd','scripts/update.mjs','scripts/update/archive.mjs','scripts/update/build.mjs',
+                    'scripts/update/git.mjs','scripts/update/github.mjs','platform/runtime/install-lock.mjs',
+                    'platform/windows/desktop-link.mjs','platform/windows/desktop-link.ps1','apps/desktop/maintenance.mjs',
                     'apps/server/host.mjs', 'apps/server/portal.mjs', 'apps/server/management.mjs', 'apps/server/desktop.mjs',
                     'providers/subscription/proxy.mjs', 'providers/subscription/proxy-settings.mjs', 'providers/subscription/proxy-check.mjs', 'providers/subscription/network.mjs',
                     'apps/server/companion-tools.mjs', 'providers/profile.mjs', 'providers/llm/provider.mjs',

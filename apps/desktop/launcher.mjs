@@ -3,13 +3,34 @@ import {backendLogin} from '../../platform/windows/login.mjs';
 import {parseArgs} from 'node:util';
 import {createHash} from 'node:crypto';
 import {isAbsolute,join,basename} from 'node:path';
-import {existsSync} from 'node:fs';
+import {existsSync,readFileSync,lstatSync} from 'node:fs';
 import {spawn} from 'node:child_process';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {projectRoot} from '../../platform/paths.mjs';
 import {fault} from '../server/worker.mjs';
 
+// Optional local shortcut for a profile explicitly selected on this PC.
+// An ordinary CLI invocation (including a no-argument preview) ignores it.
+export function configuredArgs(file=join(projectRoot,'local','desktop-profile.json')){
+  const stat=lstatSync(file,{throwIfNoEntry:false});
+  if(!stat)return [];
+  if(!stat.isFile()||stat.size>16384)throw Error('请检查 local/desktop-profile.json。');
+  const profile=JSON.parse(readFileSync(file,'utf8').replace(/^\uFEFF/,''));
+  if(!profile||typeof profile.root!=='string'||
+     (profile.app!==undefined&&typeof profile.app!=='string')||
+     (profile.online!==undefined&&typeof profile.online!=='boolean')||
+     Object.keys(profile).some(k=>!['root','app','online'].includes(k)))
+    throw Error('请检查桌面档案路径和联网设置。');
+  const args=['--root',profile.root,...(profile.app===undefined?[]:['--app',profile.app]),...(profile.online?['--online']:[])];
+  desktopArgs(args);
+  return args;
+}
+
 export function desktopArgs(args,inside=false){
+  // Desktop links use the same live profile as the double-click launcher.
+  // Never combine it with a second set of options from a shortcut.
+  if(inside&&args.length===2&&args[0].startsWith('--dragon-node=')&&args[1]==='--configured')
+    args=[args[0],...configuredArgs()];
   const {values:v}=parseArgs({args,allowPositionals:false,options:{
     root:{type:'string'},app:{type:'string'},online:{type:'boolean'},attach:{type:'boolean'},
     background:{type:'boolean'},'no-bili':{type:'boolean'},help:{type:'boolean'},

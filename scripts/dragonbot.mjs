@@ -4,6 +4,7 @@ import {pathToFileURL} from 'node:url';
 import {startHost,preview,transition,identify} from '../apps/server/host.mjs';
 import {sendControl} from '../apps/server/control.mjs';
 import {fault} from '../apps/server/worker.mjs';
+import {holdRuntime} from '../platform/runtime/install-lock.mjs';
 
 const help=[
   'DragonBot 3.0 预览版 · 默认不联网，不替换 Windows 面板',
@@ -23,6 +24,7 @@ const help=[
   '旧档切换前请先正常退出原程序。--online 允许连接已配置的服务，--handoff 明确交还待整理的通话。'
 ].join('\n');
 const hints={
+  installBusy:'正在安装或更新 DragonBot，请等操作完成后再启动。',
   buildRequired:'请先构建 3.0 面板。运行 npm ci --prefix apps/web --ignore-scripts 和 node apps/web/build.mjs。',
   path:'请提供数据目录的绝对路径。',invalid:'参数不正确。运行 help 查看用法。',confirm:'请先阅读切换说明，再用 --confirm 明确确认。',
   busy:'后台或数据目录正忙。请先保存编辑，结束通话或正常退出旧版。',calling:'请先结束通话。',offline:'没有找到可用的后台。',
@@ -81,6 +83,10 @@ export async function run(args,{print=value=>console.log(typeof value==='string'
     return print(result);
   }
   if(action!=='start')throw fault('invalid');
+  const release=holdRuntime();
+  try{await serve(options,extend,print);}finally{release();}
+}
+async function serve(options,extend,print){
   const host=await startHost({...options,extend:extend??(async api=>{
     // Keep browsers and optional UI dependencies outside basic supervision.
     let portal,desktop;

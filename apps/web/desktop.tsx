@@ -6,6 +6,7 @@ import {Card,Heading,LinkRow,Load,Switch,useBoard,useDirty} from './shared';
 type Preferences={show:boolean,top:boolean,portrait:boolean,opacity:number,word:string,listen:boolean,
   size:number,captionAutoHide:boolean,captionSize:number,captionShade:number,captionLines:number};
 export type Login={supported:boolean,enabled:boolean,mode?:'backend',online?:boolean,reason?:string};
+export type Installation={version:string,channel:'release'|'dev',windows:boolean,checkable:boolean};
 type State={revision:string,options:Preferences,busy:boolean,missing:boolean,failed:boolean,locked:boolean,
   callAvailable:boolean,asr:boolean,microphone:{phase:string,issue?:string}};
 type Response<T=State>=Promise<{ok:true,value:T}|{ok:false,code:string}>;
@@ -13,6 +14,8 @@ type Desktop={read:(id:string)=>Response,save:(id:string,revision:string,patch:P
   reset:(id:string,revision:string)=>Response,greet:(id:string)=>Response,unlock:(id:string)=>Response,
   callMicrophone:()=>Response<boolean>,forgetCallMicrophone:()=>Response<boolean>,
   callCamera:()=>Response<boolean>,forgetCallCamera:()=>Response<boolean>,
+  installation:()=>Response<Installation>,checkUpdate:()=>Response<{available:boolean,target?:string}>,
+  locateUpdate:()=>Response<void>,createShortcut:()=>Response<string>,
   call:(id:string,revision:string)=>Response,login:()=>Response<Login>,startup:(on:boolean)=>Response<Login>,quit:()=>Response<void>};
 declare global {interface Window {dragonDesktop?:Desktop}}
 

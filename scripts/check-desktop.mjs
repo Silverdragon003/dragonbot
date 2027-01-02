@@ -138,7 +138,14 @@ async function run(electron){
     const started=await connectDesktop(offline,options);
     assert(started.started&&started.status.offline&&started.status.companions.length===2);
     assert.equal((await connectDesktop(offline,options)).started,false);
-    shell=await openDesktop({electron,client:offline,options,hidden:true,login,trayFactory});
+    const actions=[];
+    const tools={
+      info:{windows:true,version:'3.0.0-dev',channel:'dev',checkable:true},
+      check:async()=>{actions.push('check');return {available:true,target:'1234abcd'};},
+      shortcut:async()=>{actions.push('shortcut');return 'DragonBot';},
+      locate:()=>{actions.push('locate');}
+    };
+    shell=await openDesktop({electron,client:offline,options,hidden:true,login,trayFactory,tools});
     const w=shell.panel;
     await showTab(w);
     assert.deepEqual(await js(w,"[typeof require,typeof process,typeof dragonPetBridge,location.hash]"),['undefined','undefined','undefined','']);
@@ -152,6 +159,19 @@ async function run(electron){
     // Hidden windows may pause transitions on the previously selected tab.
     await js(w,"document.querySelectorAll('nav button').forEach(el=>el.getAnimations().forEach(anim=>anim.finish()))");
     await snapshot(w,'preferences');
+    const prefButton=async name=>js(w,`[...document.querySelectorAll('.pref-card button')].find(e=>e.textContent===${JSON.stringify(name)}).click()`);
+    await until(()=>js(w,"document.body.innerText.includes('检查更新')"),'desktop maintenance');
+    assert.deepEqual(actions,[]);
+    assert.equal(await js(w,"typeof window.dragonDesktop.installUpdate"),'undefined');
+    await prefButton('检查更新');
+    await until(()=>js(w,"document.body.innerText.includes('发现更新 1234abcd')"),'update found');
+    await prefButton('定位脚本');
+    await until(()=>actions.includes('locate'),'reveal fixed script');
+    await js(w,"document.querySelector('.pref-exit').scrollIntoView({block:'end',behavior:'instant'})");
+    await snapshot(w,'maintenance');
+    await prefButton('重建快捷方式');
+    await until(()=>actions.includes('shortcut'),'rebuild link');
+    assert.deepEqual(actions,['check','locate','shortcut']);
     // Hidden fixture windows never accept the native confirmation dialog.
     const cancelled=await js(w,"window.dragonDesktop.startup(false)");
     assert.deepEqual(cancelled,{ok:false,code:'cancelled'});

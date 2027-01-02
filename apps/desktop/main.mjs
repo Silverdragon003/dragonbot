@@ -1,4 +1,5 @@
 import {desktopPolicy} from '../../platform/runtime/desktop.mjs';
+import {holdRuntime} from '../../platform/runtime/install-lock.mjs';
 import electron from 'electron';
 import {createHash} from 'node:crypto';
 import {mkdirSync} from 'node:fs';
@@ -8,6 +9,7 @@ import {preview,identify} from '../server/host.mjs';
 import {errorText} from '../../scripts/dragonbot.mjs';
 import {desktopArgs,connectDesktop,loginControl} from './launcher.mjs';
 import {openDesktop} from './application.mjs';
+import {maintenance} from './maintenance.mjs';
 
 const {app,dialog,Menu,session}=electron;
 app.setName('DragonBot');
@@ -39,6 +41,7 @@ async function start(){
   app.setPath('userData',path);
   app.setPath('sessionData',path);
   if(!app.requestSingleInstanceLock()){app.quit();return;}
+  app.once('quit',holdRuntime());
   app.on('second-instance',()=>void desktop?.showPanel().catch(()=>{}));
   app.on('activate',()=>void desktop?.showPanel().catch(()=>{}));
   await app.whenReady();
@@ -65,7 +68,8 @@ async function start(){
   const entry=status.kind!=='separate'&&!options.attach?
     await client.send({action:'desktop-login'}).catch(()=>null):null;
   const login=loginControl({app,shell:electron.shell,options,entry,kind:status.kind});
-  desktop=await openDesktop({electron,client,options,login,quit});
+  const tools=maintenance({node:options['dragon-node'],shell:electron.shell});
+  desktop=await openDesktop({electron,client,options,login,quit,tools});
 }
 start().catch(error=>{
   client?.close();

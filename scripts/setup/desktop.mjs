@@ -28,7 +28,7 @@ export function electronReady(desktop,platform='win32'){
 
 // Use the checksum shipped in the locked npm package. Going through the
 // regular downloader also keeps offline and official-only installs isolated.
-async function installElectron(stage,local){
+export async function installElectron(stage,local){
   const home=join(stage,'node_modules','electron'),version=metadata(home).version;
   if(!/^\d+\.\d+\.\d+$/.test(version)||version!==metadata(stage).devDependencies.electron)
     throw Error('Electron 版本与桌面端清单不符。');

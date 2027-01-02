@@ -26,7 +26,7 @@ function appIcon(electron){
   }
   throw fault('icon');
 }
-export async function openDesktop({electron,client,options,login,hidden=false,quit=()=>{},trayFactory}){
+export async function openDesktop({electron,client,options,login,tools,hidden=false,quit=()=>{},trayFactory}){
   const {Menu,Tray,dialog,powerMonitor}=electron;
   const icon=appIcon(electron);
   const state=await client.send({action:'desktop-state'});
@@ -132,6 +132,10 @@ export async function openDesktop({electron,client,options,login,hidden=false,qu
         if(!s.valid(event))throw fault('unauthorized');
         await check(s);
         if(body?.action==='login')return {ok:true,value:login.read()};
+        if(tools&&body?.action==='installation')return {ok:true,value:tools.info};
+        if(tools&&body?.action==='check-update')return {ok:true,value:await tools.check()};
+        if(tools&&body?.action==='locate-update')return {ok:true,value:tools.locate()};
+        if(tools&&body?.action==='desktop-shortcut')return {ok:true,value:await tools.shortcut()};
         if(body?.action==='call-permission'||body?.action==='forget-call-permission'){
           if(!['microphone','camera'].includes(body.id))throw fault('invalid');
           if(body.action==='forget-call-permission')consent.forget(body.id);
