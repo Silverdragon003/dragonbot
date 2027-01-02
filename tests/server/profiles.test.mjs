@@ -431,11 +431,18 @@ if(process.platform==='win32')test('CurrentUser DPAPI round trip with the 2.x bo
     "[IO.File]::WriteAllBytes($file,[Security.Cryptography.ProtectedData]::Protect($bytes,$null,$scope))",
     "$result | ConvertTo-Json -Compress -Depth 6"
   ].join('\n');
-  const env={SystemRoot:process.env.SystemRoot,windir:process.env.SystemRoot,TEST_DIR:root,
+  // Keep the independent 5.1 reader even when DragonBot uses PowerShell 7.
+  // Use only the system modules, just like the real 2.x reader. Cold starts
+  // on a busy Windows runner can outlast the old 30 s test watchdog.
+  const win=process.env.SystemRoot,system=join(win,'System32'),shell=join(system,'WindowsPowerShell','v1.0');
+  const env={SystemRoot:win,windir:win,PATH:system+';'+shell,PSModulePath:join(shell,'Modules'),TEST_DIR:root,
     TEMP:root,TMP:root,APPDATA:root,LOCALAPPDATA:root,USERPROFILE:root};
-  const ret=spawnSync(join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe'),
-    ['-NoProfile','-NonInteractive','-Command',code],{env,cwd:root,windowsHide:true,encoding:'utf8',timeout:30000});
-  assert.equal(ret.status,0,ret.stderr);
+  const start=performance.now();
+  const ret=spawnSync(join(shell,'powershell.exe'),['-NoLogo','-NoProfile','-NonInteractive','-Command',code],
+    {env,cwd:root,windowsHide:true,encoding:'utf8',timeout:60000});
+  t.diagnostic('Windows PowerShell 5.1 compatibility reader: '+Math.round(performance.now()-start)+' ms');
+  assert.ifError(ret.error);
+  assert.equal(ret.status,0,ret.stderr||ret.signal);
   const check=JSON.parse(ret.stdout);
   assert.equal(check.id,config.profile.id);
   assert.equal(check.name,config.profile.name);
