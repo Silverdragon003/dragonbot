@@ -41,7 +41,7 @@ jobs:
       - name: Run full Windows test suite
         run: |
           $env:PYTHON = (Get-Command python.exe).Source
-          node --test --test-concurrency=1 "tests/**/*.test.mjs"
+          node scripts/test-full.mjs
 
   preview:
     name: 3.0 preview (${{ matrix.os }})

@@ -12,7 +12,7 @@
     "test": "node --test \"tests/**/*.test.mjs\"",
     "setup": "node scripts/setup.mjs",
     "setup:memory": "node scripts/setup-memory.mjs --with-deps",
-    "test:full": "node scripts/setup-memory.mjs --check && npm test",
+    "test:full": "node scripts/setup-memory.mjs --check && node scripts/test-full.mjs",
     "doctor": "node scripts/doctor.mjs",
     "test:core": "node --test \"tests/core/*.test.mjs\"",
     "check:core": "node scripts/check-core.mjs",
