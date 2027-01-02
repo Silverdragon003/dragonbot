@@ -102,6 +102,11 @@ jobs:
         run: |
           cd dist/client/DragonBot-*-desktop
           if [[ "$RUNNER_OS" == Linux ]]; then
+            # Use the runner's existing Chrome sandbox. The Electron ZIP
+            # extracts as a normal user, so its SUID helper cannot be used.
+            sandbox=/opt/google/chrome/chrome-sandbox
+            test -u "$sandbox" && test -x "$sandbox" && test "$(stat -c %u "$sandbox")" = 0 || exit 1
+            ln -sf "$sandbox" apps/desktop/node_modules/electron/dist/chrome-sandbox
             xvfb-run -a node scripts/check-desktop-media.mjs
             xvfb-run -a node scripts/check-desktop.mjs
           else

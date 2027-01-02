@@ -31,7 +31,9 @@ export function audit(folder=core){
 }
 
 export function verifyIsolation(){
-  const modules=audit(),dir=mkdtempSync(join(tmpdir(),'dragonbot-core-'));
+  // On macOS /var is a link to /private/var. Grant just the real package
+  // directory that Node's module loader resolves below the child's cwd.
+  const modules=audit(),dir=mkdtempSync(join(realpathSync.native(tmpdir()),'dragonbot-core-'));
   try{
     const copy=join(dir,'core');
     cpSync(core,copy,{recursive:true});

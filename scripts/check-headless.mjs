@@ -30,12 +30,20 @@ async function start(){
   hosts.add(child);
   let output='';
   for(const stream of [child.stdout,child.stderr])stream.on('data',bytes=>output+=bytes);
-  const until=Date.now()+60000;
-  while(!existsSync(join(root,'.dragonbot-control'))&&Date.now()<until&&child.exitCode===null)await delay(70);
-  assert(child.exitCode===null&&existsSync(join(root,'.dragonbot-control')),'daemon startup failed: '+(output.match(/\[[a-z-]+\]/i)?.[0]??'timeout'));
+  // The worker has its own 60 s startup deadline. Include the hosting
+  // process and Windows' first use of DPAPI in this outer test deadline.
+  const started=Date.now(),until=started+(process.platform==='win32'?120000:70000);
+  const control=join(root,'.dragonbot-control');
+  while(!existsSync(control)&&Date.now()<until&&child.exitCode===null&&child.signalCode===null)await delay(70);
+  if(child.exitCode!==null||child.signalCode!==null||!existsSync(control)){
+    const phase=['companions.dpapi','.dragonbot-profiles.dpapi','memory-key.dpapi'].filter(f=>existsSync(join(root,f)));
+    const code=output.match(/\[[a-zA-Z-]+\]/)?.[0]??child.signalCode??child.exitCode??'timeout';
+    assert.fail('daemon startup failed: '+code+', initialized: '+(phase.join(',')||'none'));
+  }
   const status=JSON.parse(await cli('status'));
   assert.equal(status.version,1);
-  assert(status.offline&&status.companions.length===2&&status.companions.every(c=>c.phase==='running'&&c.offline&&!c.qqBound));
+  assert(status.offline&&status.companions.length===2&&status.companions.every(c=>c.phase==='running'&&c.offline&&!c.qqBound),
+    'offline worker readiness: '+status.companions.map(c=>c.phase+' '+(c.issue??'')).join(', '));
   return async signal=>{
     if(signal)child.kill('SIGTERM');
     else assert.equal(JSON.parse(await cli('stop')).stopped,true);
