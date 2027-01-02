@@ -34,7 +34,7 @@ function ack(c,msg,what='played'){
 }
 
 test('Live Japanese keeps context and persona without changing the original Mandarin profile',()=>{
-  const ctx={turns:[{user:'以前聊什么？',assistant:'窗外的星星。'}],notes:[{text:'喜欢月亮'}],sugar:{id:'voice_1',prompt:'定制普通话声线'}};
+  const ctx={turns:[{user:'以前聊什么？',assistant:'窗外的星星。'}],notes:[{text:'喜欢月亮'}],designed:{id:'voice_1',prompt:'定制普通话声线'}};
   const ja=liveSession(ctx,true),zh=liveSession(ctx);
   assert.equal(ja.model,'gpt-live-1.2');assert.equal(ja.store,false);
   assert.equal(ja.delegation.type,'client');assert.match(ja.instructions,/日本語のみ/);

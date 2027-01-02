@@ -157,12 +157,12 @@ export function openReferenceLibrary(folder,transcripts=new Map(),{breezeEmotion
       checkImport(typeof sha256==='string'&&/^[0-9a-f]{64}$/.test(sha256)&&id===idOf(sha256)&&
         !seen.has(id)&&label(name)&&[undefined,'zh','ja'].includes(language),'library');
       seen.add(id);
-      return {id,name,sha256,...(language?{language}:{}),...savedTts(row)};
+      return {id,name,sha256,...(language?{language}:{}),...(row.reimported===true&&{reimported:true}),...savedTts(row)};
     });
   }
   function reference(id,entries){
     try{
-      const row=(entries??list()).find(r=>r.id===id);
+      const row=(entries??visibleRows(list(),overrides())).find(r=>r.id===id);
       if(!row)return null;
       safeDir();
       const file=join(dir,id+'.wav'),st=lstatSync(file);
@@ -174,7 +174,7 @@ export function openReferenceLibrary(folder,transcripts=new Map(),{breezeEmotion
   }
   function catalog(entries){
     try{
-      const rows=entries??list();
+      const rows=entries??visibleRows(list(),overrides());
       return rows.map(r=>reference(r.id,rows)).filter(Boolean);
     }catch{return [];}
   }
@@ -189,13 +189,21 @@ export function openReferenceLibrary(folder,transcripts=new Map(),{breezeEmotion
       return {id,sha256,name,hidden,...(language?{language}:{}),...savedTts(row)};
     });
   }
+  // Old display.json entries also cover a shared import merged with an older
+  // companion copy. Losing access to one of the copies must not reveal the other.
+  function deleted(voice,edits){
+    return edits.some(e=>e.hidden&&e.id===voice.id&&e.sha256===voice.sha256);
+  }
+  function visibleRows(rows,edits){
+    return rows.filter(row=>row.reimported||!deleted(row,edits));
+  }
   function decorate(voice,edits){
     const edit=edits.find(v=>v.id===voice.id&&v.sha256===voice.sha256);
     // No override inherits the source. Explicit "both" can broaden a
     // single-language source without modifying config.json or legacy files.
     const originalLanguage=voice.language??'both';
     const language=edit?.language??originalLanguage;
-    const clip={...voice,originalName:voice.name,originalLanguage,name:edit?.name??voice.name,hidden:edit?.hidden??false};
+    const clip={...voice,originalName:voice.name,originalLanguage,name:edit?.name??voice.name};
     delete clip.ttsModels;
     delete clip.refText;
     delete clip.breezeStreaming;
@@ -207,49 +215,55 @@ export function openReferenceLibrary(folder,transcripts=new Map(),{breezeEmotion
   }
   function resolve(id,configured){
     try{
-      let entry=configured??reference(id);
-      if(!configured)for(const lib of legacyLibraries(folder)){
+      const edits=overrides();
+      if(configured&&!deleted(configured,edits))return decorate(configured,edits);
+      let entry=reference(id,visibleRows(list(),edits));
+      for(const lib of legacyLibraries(folder)){
         const clip=lib.reference(id);
-        if(clip)entry=mergeLegacy(entry,clip);
+        if(clip&&!deleted(clip,edits))entry=mergeLegacy(entry,clip);
       }
       if(!entry||entry.imported)return entry??null;
-      const clip=decorate(entry,overrides());
-      return clip.hidden?null:clip;
+      return decorate(entry,edits);
     }catch{return null;}
   }
   function snapshot(shared){
-    const rows=list(),edits=overrides(),outside=new Map(shared.map(v=>[v.id,v]));
+    const rows=list(),edits=overrides(),visible=visibleRows(rows,edits);
+    const outside=new Map(shared.filter(v=>!deleted(v,edits)).map(v=>[v.id,v]));
     for(const lib of legacyLibraries(folder)){
       for(const clip of lib.catalog()){
+        if(deleted(clip,edits))continue;
         const prior=outside.get(clip.id);
         if(prior&&!prior.legacy)continue;
-        outside.set(clip.id,mergeLegacy(prior??reference(clip.id,rows),clip));
+        outside.set(clip.id,mergeLegacy(prior??reference(clip.id,visible),clip));
       }
     }
     const sources=[...outside.values()].map(v=>decorate(v,edits));
     const revision=fingerprint(session,rows,edits,sources);
-    return {rows,edits,sources,revision};
+    return {rows,visible,edits,sources,revision};
   }
   function menu(shared=[]){
     try{
-      const {rows,sources,revision}=snapshot(shared);
-      const voices=[...sources,...catalog(rows).filter(r=>!sources.some(v=>v.id===r.id))];
-      return {voices:voices.filter(v=>!v.hidden).map(suggest),hiddenVoices:voices.filter(v=>v.hidden),voiceRevision:revision};
+      const {visible,sources,revision}=snapshot(shared);
+      const voices=[...sources,...catalog(visible).filter(r=>!sources.some(v=>v.id===r.id))];
+      return {voices:voices.map(suggest),voiceRevision:revision};
     }catch{
-      // A broken index must never be silently replaced by an empty one.
-      return {voices:shared,hiddenVoices:[],voiceRevision:''};
+      // Keep unaffected configured sources available if only the imports index
+      // broke. Without a readable deletion list we cannot safely show any.
+      try{
+        const edits=overrides();
+        return {voices:shared.filter(v=>!deleted(v,edits)).map(v=>decorate(v,edits)),voiceRevision:''};
+      }catch{return {voices:[],voiceRevision:''};}
     }
   }
   function edit(req,shared=[]){
     try{
-      const {rows,edits,sources,revision}=snapshot(shared);
+      const {rows,visible,edits,sources,revision}=snapshot(shared);
       const {voiceId:id,operation}=req;
       checkImport(req.action==='apply'&&req.revision===revision,'conflict');
       const external=sources.find(v=>v.id===id);
-      const clip=external??reference(id,rows);
+      const clip=external??reference(id,visible);
       const updating=operation==='update'||operation==='rename';
-      checkImport(clip&&(updating||operation==='remove'||operation==='restore')&&
-        !!clip.hidden===(operation==='restore'),'conflict');
+      checkImport(clip&&(updating||operation==='remove'),'conflict');
       const name=updating?req.name:clip.name;
       const language=operation==='update'?req.language:(clip.language??'both');
       checkImport(languages.includes(language),'language');
@@ -275,13 +289,17 @@ export function openReferenceLibrary(folder,transcripts=new Map(),{breezeEmotion
       }
       if(updating&&name!==clip.name){
         checkImport(label(name),'name');
-        checkImport(![...rows,...sources].some(v=>v.id!==id&&key(v.name)===key(name)),'sameName');
+        checkImport(![...visible,...sources].some(v=>v.id!==id&&key(v.name)===key(name)),'sameName');
       }
       if(external){
         const next=edits.filter(e=>e.id!==id);
         const hidden=operation==='remove';
         const languageChanged=language!==clip.originalLanguage;
-        if(hidden||name!==clip.originalName||languageChanged||settings.ttsModels||settings.voiceStyles){
+        if(hidden){
+          // The source belongs to a package, external configuration or old profile.
+          // Retain only a compatible deletion marker, never delete that WAV.
+          next.push({id,name:clip.originalName,sha256:clip.sha256,hidden:true});
+        }else if(name!==clip.originalName||languageChanged||settings.ttsModels||settings.voiceStyles){
           next.push({id,name,sha256:clip.sha256,hidden,...(languageChanged?{language}:{}),...settings});
         }
         checkImport(next.length<=2048,'full');
@@ -289,7 +307,7 @@ export function openReferenceLibrary(folder,transcripts=new Map(),{breezeEmotion
         safeDir();
         saveRows(display,next);
       }else if(updating){
-        const row={id,name,sha256:clip.sha256,...(language==='both'?{}:{language}),...settings};
+        const row={id,name,sha256:clip.sha256,...(clip.reimported&&{reimported:true}),...(language==='both'?{}:{language}),...settings};
         saveRows(index,rows.map(v=>v.id===id?row:v));
       }else{
         // Delete only the verified library copy. Restore the index if another
@@ -304,13 +322,13 @@ export function openReferenceLibrary(folder,transcripts=new Map(),{breezeEmotion
   function ingest(req,shared=[]){
     try{
       const bytes=readSelected(req.file,['.wav'],limit);
-      const {rows,sources,revision:version}=snapshot(shared);
+      const {rows,visible,sources,edits,revision:version}=snapshot(shared);
       const revision=fingerprint(session,bytes,version);
       if(req.action==='apply'&&revision!==req.revision)return {result:'conflict'};
       const {wav,info}=parseWav(bytes);
       const sha256=sha(wav),id=idOf(sha256),original=sha(bytes);
-      const prior=sources.find(v=>v.id===id||v.sha256===sha256||v.sha256===original)??reference(id,rows);
-      if(prior)return {result:prior.hidden?'hidden':'duplicate',name:prior.name};
+      const prior=sources.find(v=>v.id===id||v.sha256===sha256||v.sha256===original)??reference(id,visible);
+      if(prior)return {result:'duplicate',name:prior.name};
       const others=rows.filter(r=>r.id!==id);
       checkImport(others.length<64,'full');
       if(req.action==='preview'){
@@ -318,14 +336,23 @@ export function openReferenceLibrary(folder,transcripts=new Map(),{breezeEmotion
         return {result:'preview',info,revision,...(suggestedText?{suggestedText}:{})};
       }
       checkImport(req.action==='apply'&&label(req.name)&&languages.includes(req.language),'name');
-      checkImport(![...sources,...others].some(v=>key(v.name)===key(req.name)),'sameName');
-      const row={id,name:req.name,sha256,...(req.language==='both'?{}:{language:req.language}),...ttsSettings(req,req.language,{adding:true})};
+      checkImport(![...sources,...visible].some(v=>v.id!==id&&key(v.name)===key(req.name)),'sameName');
+      // An explicit new upload can reuse the audio of a retired legacy source.
+      // It gets its own editable copy and never inherits that source's overrides.
+      const reimported=deleted({id,sha256},edits);
+      const row={id,name:req.name,sha256,...(reimported&&{reimported:true}),
+        ...(req.language==='both'?{}:{language:req.language}),...ttsSettings(req,req.language,{adding:true})};
       mkdirSync(dir,{recursive:true});
       safeDir();
       const dest=join(dir,id+'.wav');
-      atomic(dest,wav);
-      try{saveRows(index,[...others,row]);}
-      catch(err){try{unlinkSync(dest);}catch{}throw err;}
+      if(reimported&&rows.some(r=>r.id===id)){
+        checkImport(reference(id,rows)?.sha256===sha256,'conflict');
+        saveRows(index,[...others,row]);
+      }else{
+        atomic(dest,wav);
+        try{saveRows(index,[...others,row]);}
+        catch(err){try{unlinkSync(dest);}catch{}throw err;}
+      }
       return {result:'ok',name:row.name,id};
     }catch(err){return importFailure(err);}
   }

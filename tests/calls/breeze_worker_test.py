@@ -1,6 +1,8 @@
 """CPU-only Breeze protocol checks. No weights or reference recording required."""
 import base64
+import hashlib
 import json
+import os
 from pathlib import Path
 from queue import Queue
 import runpy
@@ -12,7 +14,7 @@ from unittest.mock import Mock, call, patch
 
 import numpy as np
 
-root = Path(__file__).resolve().parents[2] / 'voice'
+root = Path(__file__).resolve().parents[2] / 'providers' / 'tts' / 'runtime'
 breeze = runpy.run_path(str(root / 'live-breeze.py'))
 VoiceStyle = breeze['VoiceStyle']
 stream_pcm = breeze['stream_pcm']
@@ -22,6 +24,23 @@ requests = tts_runtime['_requests']
 
 def chunk(level, count=1920, frames=1):
     return SimpleNamespace(audio=np.full(count, level), codec_frames=frames, sample_rate=24000)
+
+
+class BundledReferences(unittest.TestCase):
+    def test_project_voices_resolve_from_the_worker_in_an_unrelated_home(self):
+        assets = Path(__file__).resolve().parents[2] / "assets" / "voices"
+        for key in ("iro", "whale"):
+            reference = assets / (key + ".wav")
+            digest = hashlib.sha256(reference.read_bytes()).hexdigest()
+            with self.subTest(key=key), patch.dict(os.environ, {
+                "ASTRA_BUNDLED_REFERENCE": "1", "ASTRA_REFERENCE_DIR": "",
+                "ASTRA_REFERENCE_ID": key, "ASTRA_REFERENCE_SHA256": digest,
+            }):
+                self.assertEqual(tts_runtime["setup"](root), reference)
+                os.environ.update(ASTRA_BUNDLED_REFERENCE="1", ASTRA_REFERENCE_ID=key,
+                                  ASTRA_REFERENCE_SHA256="0" * 64)
+                with self.assertRaises(RuntimeError):
+                    tts_runtime["setup"](root)
 
 
 class BreezeAcceleration(unittest.TestCase):

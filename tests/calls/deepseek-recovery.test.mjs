@@ -295,11 +295,16 @@ test('DeepSeek quotes all played lines in order for replies and quiet moments, a
   const pairs=Array.from({length:9},(_,i)=>({user:i?'然后呢'+i:'小船叫紫苏汽水。',assistant:'第'+i+'页画好了。'}));
   const callTimeline=[pairs[0],{assistant:'船帆要不要涂成蓝色？'},...pairs.slice(1),
     {user:'密码是不能发送的内容',assistant:'略。'},{assistant:'https://example.org/'}];
-  const args={hybrid:true,language:'zh',alive:()=>true,history:pairs,callTimeline,callContext};
+  const args={hybrid:true,language:'zh',alive:()=>true,history:pairs,callTimeline,callContext,callAvatar:{mode:'full',custom:true}};
   await hooks.delegate({...args,question:'我刚才说小船叫什么？'});
   await hooks.delegate({...args,proactive:true,audioOnly:true,topicContext:callContext});
   assert.equal(requests.length,2);
   const a=background(requests[0]),b=background(requests[1]);
+  for(const request of requests){
+    assert.match(request.input[0].content,/Live2D 形象就是你的虚拟身体/);
+    assert.doesNotMatch(request.input[0].content,/银龙|鼓脸|Astra/);
+    assert.doesNotMatch(JSON.stringify(request.input.slice(1)),/Live2D/);
+  }
   assert.deepEqual(a.本次通话,b.本次通话);
   assert.equal(a.本次通话.length,19);
   assert.deepEqual(a.本次通话[0],['对方','小船叫紫苏汽水。']);
@@ -311,7 +316,8 @@ test('DeepSeek quotes all played lines in order for replies and quiet moments, a
   assert.equal(await hooks.delegate({...args,proactive:true,audioOnly:true,topicContext:callContext}),null);
   assert.equal(requests.length,2);
   const fresh=await hooks.readContext();
-  await hooks.delegate({...args,history:[],callTimeline:[],callContext:fresh,question:'重新开始吧。'});
+  await hooks.delegate({...args,history:[],callTimeline:[],callContext:fresh,callAvatar:undefined,question:'重新开始吧。'});
+  assert.doesNotMatch(requests[2].input[0].content,/Live2D/);
   assert.deepEqual(background(requests[2]).本次通话,[]);
   assert.doesNotMatch(JSON.stringify(requests[2]),/紫苏汽水|船帆/);
 });

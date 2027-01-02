@@ -27,9 +27,10 @@ function isolate(t){
 test('the desktop helper saves only a validated manual address and never persists inherited credentials',t=>{
   const root=isolate(t);
   const run=(action,proxy)=>{
-    const p=spawnSync(process.execPath,[join(projectRoot,'src','companion-tools.mjs')],{
+    const p=spawnSync(process.execPath,[join(projectRoot,'apps','server','companion-tools.mjs')],{
       windowsHide:true,encoding:'utf8',timeout:10000,input:JSON.stringify({action,proxy})+'\n',
-      env:{...process.env,HTTPS_PROXY:'http://private:do-not-print@localhost:8811'}});
+      env:{SystemRoot:process.env.SystemRoot??'',LOCALAPPDATA:process.env.LOCALAPPDATA,
+        DRAGONBOT_MANAGED_ROOT:root,HTTPS_PROXY:'http://private:do-not-print@localhost:8811'}});
     assert.equal(p.status,0,p.stderr);
     assert.doesNotMatch(p.stdout+p.stderr,/private|do-not-print/);
     return JSON.parse(p.stdout);

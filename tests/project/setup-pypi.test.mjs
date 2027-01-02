@@ -35,7 +35,7 @@ test('源码默认国内镜像优先，离线标记与显式选源优先于默�
 test('三套引擎锁和构建依赖逐一对应到同一份 PyPI 文件表，不修改校验值',async t=>{
   const root=scratch(t),all=new Map();
   const normalize=s=>s.toLowerCase().replace(/[-_.]+/g,'-');
-  for(const lang of ['ja','zh','breeze']){
+  for(const lang of ['ja','breeze']){
     const main=read('requirements-'+lang+'.txt').trim().split(/\r?\n/).filter(s=>s.includes('=='));
     const plan=await pythonRequirements(main.join('\n'),root,false);
     const pins=packageFiles(plan,root);

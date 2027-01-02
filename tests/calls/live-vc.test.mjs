@@ -27,9 +27,9 @@ test('native Harema leaves language open and local TTS retains its own language 
 });
 test('RVC shares the full native session, including stock or custom voice and memories, regardless of stale preferences',()=>{
   const context={notes:[{text:'喜欢星星'}],turns:[{user:'Bonsoir',assistant:'晚上好！'}],time:'18:30',digest:'以前画过星图'};
-  const profiles=['silver','frost','sugar'].map(name=>({id:'voice_test_'+name,prompt:'unused design prompt'}));
+  const profiles=Object.fromEntries(['silver','frost','sugar'].map(name=>[name,{id:'voice_test_'+name,prompt:'unused design prompt'}]));
   for(const voiceChoice of ['harema','marin','bailin','silver','frost','sugar']){
-    const ctx={...context,...callVoice({voiceChoice},...profiles)};
+    const ctx={...context,...callVoice({voiceChoice},profiles)};
     const native=liveSession(ctx);
     for(const legacy of [undefined,'ja','zh','en','bogus']){
       assert.deepEqual(liveSession({...ctx,rvcLanguage:legacy},'vc',legacy),native);

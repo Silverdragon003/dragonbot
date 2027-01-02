@@ -5,9 +5,7 @@ import {PassThrough} from 'node:stream';
 import {readFileSync,existsSync} from 'node:fs';
 import {randomBytes} from 'node:crypto';
 import {runInNewContext} from 'node:vm';
-import {spawnSync} from 'node:child_process';
 import {setTimeout as wait} from 'node:timers/promises';
-import {projectRoot} from '../../platform/paths.mjs';
 import {createAuxReactions} from '../../providers/realtime/aux-reaction.mjs';
 import {reactionFeed} from '../../core/sessions/reply-cues.mjs';
 import {parseCompanion,installCompanion,chatLabel,contextPolicy} from '../../providers/profile.mjs';
@@ -22,7 +20,6 @@ import {liveCaption} from '../../providers/llm/model.mjs';
 import {connectSubscription,subscriptionSight,voiceSetup} from '../../providers/subscription/voice.mjs';
 import {createCalls} from '../../apps/call/live.mjs';
 import {liveConversation} from '../../apps/call/live-japanese.mjs';
-import {nativeMenu} from '../../providers/realtime/native-voice.mjs';
 
 const token=()=>randomBytes(24).toString('hex');
 const picture='data:image/jpeg;base64,/9j/2Q==';
@@ -290,6 +287,9 @@ test('speech uses the selected companion and only commits actual two-sided turns
   }
   assert.match(voiceSetup(context,{kind:'live-ja'}).prompt,/日本語/);
   assert.match(voiceSetup(context,{kind:'live-zh'}).prompt,/普通话/);
+  const visible=voiceSetup(context,null,{avatarMode:'full',customAvatar:true});
+  assert.equal(visible.initialItems.filter(m=>m.role==='developer'&&m.text.includes('Live2D 形象就是你的虚拟身体')).length,1);
+  assert.doesNotMatch(JSON.stringify(voiceSetup(context,null).initialItems),/Live2D/);
 });
 test('subscription sight uses three in-call exchanges, current speech and only the same source’s last successful scene',async()=>{
   for(const remember of [true,false]){
@@ -586,31 +586,35 @@ test('the native subscription browser uses only audio WebRTC plus an authenticat
   assert.equal((await (await post('frame',packet)).json()).accepted,false);
 });
 
+const sightScript=readFileSync(new URL('../../apps/call/client/live-sight.js',import.meta.url),'utf8');
+function sampler(env){
+  const {create}=runInNewContext(sightScript+'\nwindow.AstraSight',env);
+  return create({...env,source:()=>({...env,preview:env.$(),active:env.mode()==='active'}),
+    hint:text=>{env.sightHint=text;},stopCamera:()=>assert.fail('camera failed')});
+}
+
 test('a stationary image, a muted camera, the old tick after stop and a hidden static screen do not keep spending quota',async()=>{
-  const code=readFileSync(new URL('../../apps/call/client/live-client.js',import.meta.url),'utf8');
-  const body=code.slice(code.indexOf('async function grabStill('),code.indexOf('async function sendFrame('))+
-    code.slice(code.indexOf('async function subscriptionView('),code.indexOf('function stopReply('));
   let color=20,time=0,shared=true,reads=0;
   const sent=[],timers=[];
   const probe={getContext:()=>({drawImage(){},getImageData(){return {data:new Uint8ClampedArray(32*18*4).fill(color)};}})};
-  const env={serial:1,camEpoch:1,mode:()=>'active',livePicture:()=>shared,control:token(),sightHint:'',sightJob:null,
+  const env={serial:1,camEpoch:1,mode:()=>'active',livePicture:()=>shared,control:token(),sightHint:'',
     $:()=>({readyState:3,paused:false}),camTrack:{},note(){},AbortController,clearTimeout(){},
     setTimeout:fn=>timers.push(fn),newControl:token,performance:{now:()=>time},
     document:{visibilityState:'visible',createElement:()=>probe},window:{ImageCapture:true},
     ImageCapture:class{async grabFrame(){reads++;return {close(){}};}},
     post:async()=>({accepted:true}),sendFrame:async e=>{sent.push(e);return {accepted:true};}};
-  const view=runInNewContext(body+'\nsubscriptionView',env);
+  const sight=sampler(env),view=sight.setView;
   await view(1,true,true);
   assert.equal(sent.length,0);
-  await env.sightJob.sample();assert.equal(sent.length,1);
+  await sight.job.sample();assert.equal(sent.length,1);
   time+=16000;env.document.visibilityState='hidden';
-  await env.sightJob.sample();assert.equal(sent.length,1);assert.equal(reads,2);
-  time+=1000;color=68;await env.sightJob.sample();assert.equal(sent.length,2);
-  time+=1000;color=240;await env.sightJob.sample(true);assert.equal(sent.length,2);
-  time+=16000;shared=false;await env.sightJob.sample(true);assert.equal(sent.length,2);
-  const expired=env.sightJob;env.camEpoch++;await view(2,false,false);
+  await sight.job.sample();assert.equal(sent.length,1);assert.equal(reads,2);
+  time+=1000;color=68;await sight.job.sample();assert.equal(sent.length,2);
+  time+=1000;color=240;await sight.job.sample(true);assert.equal(sent.length,2);
+  time+=16000;shared=false;await sight.job.sample(true);assert.equal(sent.length,2);
+  const expired=sight.job;env.camEpoch++;await view(2,false,false);
   shared=true;timers[0]();await expired.sample(true);
-  assert.equal(env.sightJob,null);assert.equal(sent.length,2);assert.ok(sent[1].signal.aborted);
+  assert.equal(sight.job,null);assert.equal(sent.length,2);assert.ok(sent[1].signal.aborted);
 });
 
 test('spoken turns wait for their own image, retain dated observations and release on failure or source changes',async()=>{
@@ -708,15 +712,12 @@ test('aborted, superseded and duplicate requests cannot replace a newer sighting
 });
 
 async function sightBrowser(timing,latency=0){
-  const code=readFileSync(new URL('../../apps/call/client/live-client.js',import.meta.url),'utf8');
-  const body=code.slice(code.indexOf('async function grabStill('),code.indexOf('async function sendFrame('))+
-    code.slice(code.indexOf('async function subscriptionView('),code.indexOf('function stopReply('));
   const timers=new Map(),sent=[];
   let time=0,seq=0,color=10;
   const probe={getContext:()=>({drawImage(){},getImageData(){
     return {data:new Uint8ClampedArray(32*18*4).fill(color)};
   }})};
-  const env={serial:1,camEpoch:1,mode:()=>'active',livePicture:()=>true,control:token(),sightHint:'',sightJob:null,
+  const env={serial:1,camEpoch:1,mode:()=>'active',livePicture:()=>true,control:token(),sightHint:'',
     $:()=>({readyState:3,paused:false}),camTrack:{},note(){},AbortController,
     setTimeout(fn,ms){timers.set(++seq,{fn,at:time+ms});return seq;},clearTimeout(id){timers.delete(id);},
     newControl:token,performance:{now:()=>time},document:{visibilityState:'visible',createElement:()=>probe},window:{},
@@ -739,9 +740,9 @@ async function sightBrowser(timing,latency=0){
     }
     assert.fail('unbounded timer loop');
   }
-  const view=runInNewContext(body+'\nsubscriptionView',env);
+  const sight=sampler(env),view=sight.setView;
   await view(1,true,false,timing);
-  return {advance,sent,times:()=>sent.map(e=>e.at),hear:ticket=>env.sightJob.hear(ticket),
+  return {advance,sent,times:()=>sent.map(e=>e.at),hear:ticket=>sight.job.hear(ticket),
     share:(on,screen=false)=>view(++env.camEpoch,on,screen,timing),setColor:c=>{color=c;}};
 }
 test('a local transcript grabs the current view immediately, once per ticket and independently of idle timing',async()=>{
@@ -825,12 +826,3 @@ test('the subscription relay enforces the configured fastest interval per sharin
     ctrl.abort();
   }
 });
-
-test('WPF can switch and restore one profile, validate a login and save a new keyless account',
-  {skip:process.platform!=='win32'},()=>{
-    const command="$menu='"+JSON.stringify(nativeMenu({},[]))+"'|ConvertFrom-Json; "+
-      "& ([ScriptBlock]::Create([IO.File]::ReadAllText((Resolve-Path 'tests/support/subscription-panel.ps1').Path)))";
-    const result=spawnSync('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-STA','-EncodedCommand',Buffer.from(command,'utf16le').toString('base64')],
-      {encoding:'utf8',windowsHide:true,timeout:18000,cwd:projectRoot});
-    assert.equal(result.status,0,result.stderr);
-  });

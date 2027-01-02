@@ -1,210 +1,27 @@
-import {createHash,createHmac,randomBytes} from 'node:crypto';
-import {lstatSync,mkdirSync,readFileSync,readdirSync,renameSync,unlinkSync,writeFileSync} from 'node:fs';
+import {createHmac,randomBytes} from 'node:crypto';
+import {readdirSync,rmdirSync,unlinkSync} from 'node:fs';
 import {basename,isAbsolute,join,resolve} from 'node:path';
 import {createProtection} from '../../platform/runtime/protection.mjs';
-import {profileDir,parseCompanion,modelId,endpointOf,defaultModel,flash,deepseekModels,deepseekWindow,primary} from '../../providers/profile.mjs';
-import {apiEfforts,subscriptionEfforts,validWindow} from '../../providers/subscription/options.mjs';
-import {looksSecret} from '../../core/memory/guards.mjs';
-import {portableRoot,projectRoot} from '../../platform/paths.mjs';
+import {profileDir,parseCompanion,endpointOf,primary} from '../../providers/profile.mjs';
+import {serviceKey} from '../../sdk/model-routes.mjs';
+import {fail,record,digest,stat,directory,read,files,identityRecord,validIdentity,identityFile} from './profile-store.mjs';
+import {defaults,keyFields,fields,editable,select,whale,normalize,workerProfile,validate,updateCallMode} from './profile-options.mjs';
+export {identityFile};
+import {portableRoot} from '../../platform/paths.mjs';
 import {voiceUsage,voiceFields} from './voices.mjs';
 
 // Keep the v1 book and login format readable by desktop/companions.ps1.
 // Versions are opaque even for a short, guessable user-supplied secret.
 const revisionKey=randomBytes(32);
-const fail=code=>{throw Object.assign(Error('Profile '+code),{code});};
-const record=v=>v!==null&&typeof v==='object'&&[Object.prototype,null].includes(Object.getPrototypeOf(v));
-const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
-const services=['api','subscription','deepseek','custom'];
-const keyFields={openai:'openaiKey',deepseek:'deepseekKey',custom:'customKey'};
 const credential=v=>typeof v==='string'&&/^[\x21-\x7e]{1,4096}$/.test(v);
 const appIdOk=id=>typeof id==='string'&&/^[a-zA-Z0-9_-]{1,64}$/.test(id);
-
-function defaults(portable){
-  return {name:'Astra',enabled:true,avatar:'',personality:'',voiceStyle:'',preset:'',greeting:'',promptVersion:1,
-    model:defaultModel,protocol:'openai',endpoint:'',window:0,chatSource:'api',callSource:'api',auxSource:'',localAsr:false,
-    apiVoiceModel:'gpt-live-1.2',apiAuxModel:'',apiChatEffort:'',apiVoiceEffort:'',apiCallEffort:'',
-    subscriptionChatModel:'',subscriptionVoiceModel:'@live',subscriptionCallModel:'',subscriptionWindow:0,
-    subscriptionChatEffort:'low',subscriptionVoiceEffort:'low',subscriptionCallEffort:'low',
-    deepseekChatModel:flash,deepseekVoiceModel:flash,deepseekAuxModel:flash,
-    deepseekChatEffort:'none',deepseekVoiceEffort:'none',deepseekAuxEffort:'none',deepseekWindow:0,
-    customProtocol:'responses',customModel:'',customVoiceModel:'',customAuxModel:'',customWindow:0,
-    openaiKey:'',customKey:'',deepseekKey:'',useEnv:!portable,useDeepLocal:!portable};
-}
-const fields=Object.keys(defaults(false)).filter(f=>!Object.values(keyFields).includes(f));
-const editable=new Set(fields.filter(f=>!['promptVersion','protocol','preset'].includes(f)));
-const select=(row,names)=>Object.fromEntries(names.map(name=>[name,row[name]]));
-const whale={name:'大肥鱼',avatar:'whale',preset:'whale',chatSource:'deepseek',callSource:'deepseek',auxSource:'deepseek',localAsr:true};
 const newId=()=>randomBytes(16).toString('hex');
-const legacyPrompts={
-  personality:['大肥鱼.md','28ace0abf2cfc6b3a3f9912f5c63429e50e67515005694f8af9578ec42863519','bed081df104e66638a799309a3c7e4d084ac337a8fe13a6c1b91261ae261293b'],
-  voiceStyle:['大肥鱼语音.md','237ddfb2eea2d7bb9c8510b1c4f9ae550deca74270fcee61efb8fb8957ac1d56','9470b9bbce3410b081c52f00234241e8bb61022a5e2f451dfa576caee928cb43']
-};
-
-function normalize(raw,base,localRoot){
-  if(!record(raw)||!raw.name||!['openai','responses','chat'].includes(raw.protocol))fail('locked');
-  const row={...base,...raw};
-  if(!Object.hasOwn(raw,'preset')&&row.name==='大肥鱼'&&row.avatar==='whale')row.preset='whale';
-  if(!Object.hasOwn(raw,'promptVersion')&&row.id!==primary&&row.preset==='whale'){
-    // As on Windows, only replace an exact stock prompt and only when the
-    // replacement file exists. Never bake the installation's text into a book.
-    for(const [field,[file,...hashes]] of Object.entries(legacyPrompts)){
-      if(typeof row[field]!=='string'||!hashes.includes(digest(row[field].trim().replaceAll('\r\n','\n'))))continue;
-      try{
-        const local=localRoot&&join(localRoot,'prompts',file);
-        const text=readFileSync(local&&stat(local)?local:join(projectRoot,'prompts',file),'utf8').trim();
-        if(text&&!/[\0\uFFFD]/.test(text))row[field]='';
-      }catch{}
-    }
-  }
-  if(raw.protocol!=='openai'){
-    row.customProtocol=raw.protocol;row.customModel=row.model;row.customWindow=row.window;
-    row.protocol='openai';row.model=defaultModel;row.window=0;
-    if(row.chatSource==='api')row.chatSource='custom';
-  }
-  if(!Object.hasOwn(raw,'subscriptionVoiceModel')&&row.localAsr&&row.callSource==='subscription'){
-    row.subscriptionVoiceModel=row.subscriptionChatModel||'@default';
-    row.subscriptionVoiceEffort=row.subscriptionChatEffort;
-  }
-  return row;
-}
-
-// Project only the three selected routes, never a whole roster entry.
-function workerProfile(row){
-  const p=select(row,['id','name','personality','voiceStyle','avatar','chatSource','callSource','localAsr',
-    'subscriptionChatModel','subscriptionCallModel','subscriptionWindow','subscriptionChatEffort','subscriptionCallEffort',
-    'apiChatEffort','apiCallEffort','model','protocol','window']);
-  if(row.id!==primary&&row.preset==='whale')p.promptPreset='whale';
-  const aux=row.auxSource||(p.callSource==='api'?p.chatSource:p.callSource);
-  if(row.auxSource)p.auxSource=aux; // Omission preserves the old caption model.
-  if(p.callSource==='custom'||aux==='custom'){
-    p.customProtocol=row.customProtocol;p.customEndpoint=row.endpoint;
-  }
-  if(p.chatSource==='custom'){
-    p.protocol=row.customProtocol;p.endpoint=row.endpoint;p.model=row.customModel;p.window=row.customWindow;
-  }else if(p.chatSource==='deepseek'){
-    p.protocol='deepseek';p.model=row.deepseekChatModel;p.window=row.deepseekWindow;p.apiChatEffort=row.deepseekChatEffort;
-  }
-  if(p.callSource==='custom')p.voiceModel=row.customVoiceModel||row.customModel;
-  else if(p.callSource==='deepseek'||p.localAsr){
-    p.voiceModel=row[p.callSource+'VoiceModel'];
-    if(p.callSource==='subscription'&&p.voiceModel==='@default')p.voiceModel='';
-    p.voiceEffort=row[p.callSource+'VoiceEffort'];
-  }
-  if(aux==='custom')p.auxModel=row.customAuxModel||row.customModel;
-  else if(aux==='api')p.auxModel=row.apiAuxModel;
-  else if(aux==='deepseek'){p.auxModel=row.deepseekAuxModel;p.apiCallEffort=row.deepseekAuxEffort;}
-  return p;
-}
-function validate(row,base){
-  for(const [name,def] of Object.entries(base)){
-    const value=row[name];
-    if(typeof value!==typeof def)fail('invalid');
-    if(name==='model'||name.endsWith('Model')){
-      if(value&&!modelId(value)||name.startsWith('deepseek')&&!deepseekModels.includes(value))fail('invalid');
-    }else if(name==='window'||name.endsWith('Window')){
-      if(value!==0&&!validWindow(value)||name==='deepseekWindow'&&value>deepseekWindow)fail('invalid');
-    }else if(name.endsWith('Effort')){
-      const levels=name.startsWith('subscription')?subscriptionEfforts:
-        name.startsWith('deepseek')?['none','low','high','max']:apiEfforts;
-      if(!levels.includes(value))fail('invalid');
-    }
-  }
-  if(!['','whale'].includes(row.preset)||!['chat','responses'].includes(row.customProtocol)||
-     !services.includes(row.chatSource)||!services.includes(row.callSource)||row.auxSource&&!services.includes(row.auxSource)||
-     !row.greeting.isWellFormed()||row.greeting.length>24||/[\r\n\t\0]/.test(row.greeting)||looksSecret(row.greeting))fail('invalid');
-  if(row.endpoint)endpointOf(row.customProtocol,row.endpoint);
-  parseCompanion(workerProfile(row));
-}
-
-function stat(path){
-  try{return lstatSync(path);}
-  catch(e){if(e.code!=='ENOENT')fail('locked');}
-}
-function directory(path,create=false){
-  let info=stat(path);
-  if(!info&&create){
-    mkdirSync(path,{recursive:true,mode:0o700});
-    info=stat(path);
-  }
-  if(info&&!info.isDirectory())fail('locked');
-  return !!info;
-}
-function read(path){
-  const info=stat(path);
-  if(!info)return;
-  if(!info.isFile()||info.nlink!==1)fail('locked');
-  return readFileSync(path);
-}
-
-// Cache decrypted JSON only while its encrypted bytes still match. A fresh
-// snapshot before every mutation catches stale forms and external replacements.
-function files(protection){
-  const cache=new Map();
-  function json(paths){
-    const pending=[];
-    for(const path of paths){
-      const bytes=read(path);
-      if(!bytes){cache.delete(path);continue;}
-      if(!cache.get(path)?.bytes.equals(bytes))pending.push({path,bytes});
-    }
-    if(pending.length){
-      const blobs=pending.map(item=>item.bytes);
-      const decoded=protection.openMany?protection.openMany(blobs):blobs.map(b=>protection.open(b));
-      try{
-        decoded.forEach((bytes,i)=>{
-          const data=JSON.parse(new TextDecoder('utf8',{fatal:true}).decode(bytes));
-          if(!record(data))fail('locked');
-          cache.set(pending[i].path,{bytes:blobs[i],data});
-        });
-      }finally{for(const b of decoded)b.fill(0);}
-    }
-    return paths.map(file=>cache.get(file)?.data);
-  }
-  function unchanged(file){
-    const previous=cache.get(file)?.bytes,current=read(file);
-    if(previous?!previous.equals(current):current)fail('conflict');
-  }
-  function replace(file,bytes,data){
-    const tmp=file+'.'+randomBytes(12).toString('hex')+'.tmp';
-    try{
-      writeFileSync(tmp,bytes,{mode:0o600,flag:'wx',flush:true});
-      unchanged(file);
-      renameSync(tmp,file);
-      if(data)cache.set(file,{bytes,data});
-    }finally{
-      try{unlinkSync(tmp);}catch{}
-    }
-  }
-  function write(file,data){
-    if(Buffer.isBuffer(data))return replace(file,protection.seal(data));
-    const raw=Buffer.from(JSON.stringify(data));
-    try{replace(file,protection.seal(raw),data);}
-    finally{raw.fill(0);}
-  }
-  function batch(rows){
-    const failed=[];
-    if(!rows.length)return failed;
-    const raw=rows.map(({data})=>Buffer.from(JSON.stringify(data)));
-    try{
-      const sealed=protection.sealMany?protection.sealMany(raw):raw.map(b=>protection.seal(b));
-      rows.forEach(({file,data,id},i)=>{
-        try{replace(file,sealed[i],data);}catch{failed.push(id);}
-      });
-    }catch{return rows.map(({id})=>id);}
-    finally{for(const b of raw)b.fill(0);}
-    return failed;
-  }
-  function remove(file){
-    unchanged(file);unlinkSync(file);cache.delete(file);
-  }
-  return {json,write,remove,batch};
-}
 
 function errorBoundary(fn){
   return (...args)=>{
     try{return fn(...args);}
     catch(e){
-      if(['invalid','conflict','locked','missing','duplicateBot','migration-profile'].includes(e?.code))fail(e.code);
+      if(['invalid','conflict','locked','missing','duplicateBot','migration-profile','primary','nameConflict','storage'].includes(e?.code))fail(e.code);
       fail('locked');
     }
   };
@@ -215,29 +32,13 @@ function validateLogin(login,verified){
      (verified||login.userOpenid)&&!(typeof login.userOpenid==='string'&&/^[A-Za-z0-9_-]{1,256}$/.test(login.userOpenid)))fail('invalid');
 }
 
-// A path can later refer to a different directory. Bind the host's protected
-// journal to a separate protected record in the adopted archive. Remember the
-// IDs and which homes have been provisioned, never mutable keys or vaults.
-export const identityFile='.dragonbot-profiles.dpapi';
-function identityRecord(root,owner,book,ids,previous){
-  const homes=ids.slice(1).filter(id=>directory(profileDir(root,id)));
-  if(!ids.length||previous&&((previous.book&&!book)||previous.ids.some(id=>!ids.includes(id))||
-      previous.homes.some(id=>!homes.includes(id))))fail('migration-profile');
-  return {version:1,owner,book,ids:[...ids],homes};
-}
-function validIdentity(record){
-  return record?.version===1&&typeof record.owner==='string'&&!!record.owner&&
-    typeof record.book==='boolean'&&Array.isArray(record.ids)&&record.ids[0]===primary&&
-    Array.isArray(record.homes)&&record.homes.every(id=>record.ids.includes(id)&&id!==primary)&&
-    record.ids.slice(1).every(id=>typeof id==='string'&&/^[a-f0-9]{32}$/.test(id));
-}
 export function adoptProfiles({root,localRoot,kind,protection},owner){
   const store=files(protection),file=join(root,identityFile);
   const [previous]=store.json([file]);
   if(previous&&!validIdentity(previous))fail('migration-profile');
   const profiles=openProfiles({root,localRoot,portable:kind==='portable',protection,env:{}});
   const ids=profiles.list().map(p=>p.id);
-  store.write(file,identityRecord(root,owner,!!stat(join(root,'companions.dpapi')),ids,previous));
+  store.write(file,identityRecord(root,owner,!!stat(join(root,'companions.dpapi')),ids,previous,profiles.trash()));
 }
 
 // The supervisor owns exclusive access for create:true. Preview never opens
@@ -247,6 +48,15 @@ export function openProfiles({root,localRoot,env=process.env,create=false,protec
   if(!isAbsolute(root)||localRoot&&!isAbsolute(localRoot)||typeof create!=='boolean')fail('invalid');
   root=resolve(root);
   const base=defaults(portable),bookFile=join(root,'companions.dpapi'),store=files(protection);
+  // 2.x rewrites only version + profiles when saving. Keep the recycle bin
+  // separately sealed so a round trip through 2.x cannot discard it.
+  const trashFile=join(root,'.dragonbot-trash.dpapi'),epochs=new Map();
+  const writeTrash=items=>items.length?store.write(trashFile,{version:1,items}):store.remove(trashFile);
+  const trashView=entry=>{
+    const {profile:{id,name,enabled=true},deletedAt,qqBound,purging}=entry;
+    return {id,name,enabled,deletedAt,qqBound,...(purging?{purging:true}:{}),
+      revision:createHmac('sha256',revisionKey).update(entry.ticket).digest('hex')};
+  };
   const localDeep=join(root,'deepseek.dpapi');
   const writable=()=>{if(!create)fail('locked');};
   const home=(id,make=false)=>{
@@ -260,7 +70,7 @@ export function openProfiles({root,localRoot,env=process.env,create=false,protec
   let loaded=false,identified=false;
   function snapshot(){
     const present=directory(root);
-    let [raw,known]=store.json(owner?[bookFile,identity]:[bookFile]);
+    let [raw,bin,known]=store.json(owner?[bookFile,trashFile,identity]:[bookFile,trashFile]);
     if(owner){
       if(known){
         if(!validIdentity(known)||known.owner!==owner)fail('migration-profile');
@@ -268,7 +78,7 @@ export function openProfiles({root,localRoot,env=process.env,create=false,protec
       }else if(identified||owner!=='separate')fail('migration-profile');
     }
     if(!raw){
-      if(known?.book)fail('migration-profile');
+      if(known?.book||bin)fail('migration-profile');
       if(loaded)fail('locked');
       const old=present&&readdirSync(root).some(name=>['qq.dpapi','memory-key.dpapi'].includes(name)||/\.enc$/i.test(name));
       const peers=join(root,'companions');
@@ -292,6 +102,24 @@ export function openProfiles({root,localRoot,env=process.env,create=false,protec
       rows.set(row.id,row);
     }
     const ids=[...rows.keys()];
+    if(bin&&(bin.version!==1||!Array.isArray(bin.items)))fail('locked');
+    const recycled=new Map();
+    for(const entry of bin?.items??[]){
+      const id=entry?.profile?.id;
+      if(typeof id!=='string'||!/^[a-f0-9]{32}$/.test(id)||recycled.has(id)||
+          !Number.isSafeInteger(entry.deletedAt)||typeof entry.qqBound!=='boolean'||
+          typeof entry.ticket!=='string'||!/^[a-f0-9]{32}$/.test(entry.ticket)||
+          entry.purging!==undefined&&entry.purging!==true)fail('locked');
+      // The atomic roster replacement is the commit point for both directions.
+      // After an interrupted write a duplicate staged copy is never actionable.
+      if(rows.has(id)){
+        if(entry.purging)fail('locked');
+        continue;
+      }
+      home(id);
+      recycled.set(id,entry);
+    }
+    const trash=[...recycled.values()];
     const files=ids.map(id=>loginFile(id));
     if([...rows.values()].some(p=>p.useDeepLocal&&!p.deepseekKey))files.push(localDeep);
     const values=store.json(files);
@@ -306,11 +134,16 @@ export function openProfiles({root,localRoot,env=process.env,create=false,protec
     const deep=values[ids.length];
     if(deep&&(deep.version!==1||!credential(deep.key)))fail('locked');
     if(owner){
-      const next=identityRecord(root,owner,loaded,ids,known);
-      if(create&&(!known||known.book!==loaded||known.ids.length!==ids.length||known.homes.length!==next.homes.length)){
+      const next=identityRecord(root,owner,loaded,ids,known,trash.map(trashView));
+      if(create&&(!known||known.book!==loaded||known.ids.length!==next.ids.length||known.homes.length!==next.homes.length)){
         store.write(identity,next);
         identified=true;
       }
+    }
+    if(create&&bin&&bin.items.length!==trash.length){
+      // The roster already committed. A locked staging file can be retried
+      // on the next read, without making unrelated profiles unavailable.
+      try{writeTrash(trash);}catch{}
     }
     const lookup=id=>rows.get(id)??fail('missing');
     const checkBinding=(id,appId)=>{
@@ -330,11 +163,11 @@ export function openProfiles({root,localRoot,env=process.env,create=false,protec
     }
     function visible(id){
       const row=lookup(id),login=logins.get(id);
-      const revision=createHmac('sha256',revisionKey).update(JSON.stringify([row,login])).digest('hex');
+      const revision=createHmac('sha256',revisionKey).update(epochs.get(id)??'').update(JSON.stringify([row,login])).digest('hex');
       return {...select(row,fields),id,revision,qqBound:!!login?.userOpenid,qqPaused:!!login?.paused,
         hasOpenAI:!!credentialFor(id,'openai'),hasDeepSeek:!!credentialFor(id,'deepseek'),hasCustom:!!credentialFor(id,'custom')};
     }
-    return {raw,ids,lookup,visible,checkBinding,credentialFor,logins};
+    return {raw,ids,lookup,visible,checkBinding,credentialFor,logins,trash,recycled,owners};
   }
 
   function worker(id,{offline=false}={}){
@@ -351,7 +184,7 @@ export function openProfiles({root,localRoot,env=process.env,create=false,protec
       const {chatSource,callSource,auxSource}=parseCompanion(profile);
       for(const source of new Set([chatSource,callSource,auxSource])){
         if(source==='subscription')continue;
-        const provider=source==='api'?'openai':source;
+        const provider=serviceKey[source];
         config[keyFields[provider]]=state.credentialFor(id,provider);
       }
     }
@@ -378,7 +211,8 @@ export function openProfiles({root,localRoot,env=process.env,create=false,protec
     writable();
     const state=snapshot(),failed=[],writes=[];
     if(id!==null)state.lookup(id);
-    for(const target of id===null?state.ids:[id]){
+    const archived=state.trash.filter(item=>!item.purging).map(item=>item.profile.id);
+    for(const target of id===null?[...state.ids,...archived]:[id]){
       try{
         const file=join(home(target),'voice-usage.dpapi');
         const [prior]=store.json([file]);
@@ -401,16 +235,7 @@ export function openProfiles({root,localRoot,env=process.env,create=false,protec
     const next={...row,...patch};
     if(typeof next.name!=='string'||typeof next.greeting!=='string')fail('invalid');
     next.name=next.name.trim();next.greeting=next.greeting.trim();
-    // A changed Live route must match the voice model used by the call
-    // service. Other saves keep unknown legacy settings untouched.
-    if(patch.apiVoiceModel!==undefined&&/^gpt-live/i.test(next.apiVoiceModel)&&next.apiVoiceModel!=='gpt-live-1.2')fail('invalid');
-    if((patch.callSource||patch.apiVoiceModel!==undefined&&next.callSource==='api'||
-        patch.subscriptionVoiceModel!==undefined&&next.callSource==='subscription')&&patch.localAsr===undefined){
-      next.localAsr=next.callSource==='subscription'?next.subscriptionVoiceModel!=='@live':
-        next.callSource!=='api'||!/^gpt-live/i.test(next.apiVoiceModel);
-    }
-    if(next.callSource==='api'&&(patch.apiVoiceModel!==undefined||patch.callSource||patch.localAsr!==undefined)&&
-        !next.localAsr&&next.apiVoiceModel!=='gpt-live-1.2')fail('invalid');
+    updateCallMode(next,patch);
     if(state.ids.some(k=>k!==row.id&&state.lookup(k).name.trim().toLowerCase()===next.name.toLowerCase()))fail('conflict');
     try{
       validate(next,base);
@@ -434,6 +259,82 @@ export function openProfiles({root,localRoot,env=process.env,create=false,protec
     if(!record(patch)||!patch.name||!['','whale',undefined].includes(patch.preset))fail('invalid');
     const {preset,...input}=patch;
     return update(snapshot(),{id:newId(),...base,...(preset==='whale'?whale:{})},input,true);
+  }
+  function vaultStamp(id){
+    const dir=home(id);
+    return digest(JSON.stringify([directory(dir),...['memory-key.dpapi','qq.dpapi'].map(name=>{
+      const bytes=read(join(dir,name));
+      return bytes?digest(bytes):null;
+    })]));
+  }
+  function recycle(id,revision){
+    writable();
+    if(id===primary)fail('primary');
+    const state=snapshot(),current=state.visible(id);
+    if(current.revision!==revision)fail('conflict');
+    const index=state.ids.indexOf(id),profile=state.raw.profiles[index];
+    const login=loginFile(id);
+    const entry={profile,index,stamp:vaultStamp(id),qqBound:current.qqBound,deletedAt:Date.now(),ticket:newId()};
+    writeTrash([entry,...state.trash]);
+    store.write(bookFile,{...state.raw,profiles:state.raw.profiles.filter(row=>row.id!==id)});
+    store.forget(login);
+    epochs.delete(id);
+  }
+  function archived(state,id,revision){
+    if(id===primary)fail('primary');
+    const entry=state.recycled.get(id);
+    if(!entry)fail('missing');
+    if(trashView(entry).revision!==revision)fail('conflict');
+    if(!entry.purging&&entry.stamp!==vaultStamp(id))fail('locked');
+    return entry;
+  }
+  function restore(id,revision){
+    writable();
+    const state=snapshot(),entry=archived(state,id,revision);
+    if(entry.purging)fail('locked');
+    const row=normalize(entry.profile,base,localRoot);
+    validate(row,base);
+    if(state.ids.some(k=>state.lookup(k).name.trim().toLowerCase()===row.name.trim().toLowerCase()))fail('nameConflict');
+    const [login]=store.json([loginFile(id)]);
+    if(login){
+      validateLogin(login,false);
+      if(state.owners.has(login.appId))fail('duplicateBot');
+    }
+    const profiles=state.raw.profiles.slice();
+    profiles.splice(Math.max(1,entry.index),0,entry.profile);
+    store.write(bookFile,{...state.raw,profiles});
+    epochs.set(id,entry.ticket); // invalidate pre-deletion forms, even if all fields match
+    try{writeTrash(state.trash.filter(item=>item!==entry));}catch{} // retried in snapshot()
+    return {enabled:row.enabled};
+  }
+  function purge(id,revision,name){
+    writable();
+    const state=snapshot(),entry=archived(state,id,revision);
+    if(entry.profile.name!==name)fail('invalid');
+    // Never recursively remove a profile folder. Old references/ may still
+    // supply shared voices, and users may have put unrelated files beside it.
+    const dir=home(id),names=directory(dir)?readdirSync(dir):[];
+    const files=names.filter(file=>/^(?:(?:memory-key|voice-usage|qq)\.dpapi|(?:companion-link|(?:memory|outbound|phone-tunnel)-[a-f0-9]{64})\.enc)(?:\.[a-f0-9]{16,24}\.tmp)?$/.test(file));
+    for(const file of files){
+      const info=stat(join(dir,file));
+      if(!info?.isFile()||info.nlink!==1)fail('locked');
+    }
+    const petsFile=join(root,'desktop-pets.dpapi'),[desktop]=store.json([petsFile]);
+    if(desktop&&(desktop.version!==1||!Array.isArray(desktop.pets)||!desktop.pets.every(record)))fail('locked');
+    // Make a partial purge retryable, never restorable. Retire the identity
+    // before unlinking any files, and erase the memory key last.
+    if(!entry.purging)writeTrash(state.trash.map(item=>item===entry?{...entry,purging:true}:item));
+    const marked=snapshot();
+    if(!marked.recycled.get(id)?.purging)fail('conflict');
+    try{
+      if(desktop?.pets.some(p=>p.id===id))store.write(petsFile,{...desktop,pets:desktop.pets.filter(p=>p.id!==id)});
+      for(const file of files.sort((a,b)=>Number(a==='memory-key.dpapi')-Number(b==='memory-key.dpapi'))){
+        const path=join(dir,file);
+        unlinkSync(path);store.forget(path);
+      }
+      if(directory(dir)&&!readdirSync(dir).length)rmdirSync(dir);
+      writeTrash(marked.trash.filter(item=>item.profile.id!==id));
+    }catch{fail('storage');}
   }
   function setKey(id,type,value){
     writable();
@@ -471,7 +372,8 @@ export function openProfiles({root,localRoot,env=process.env,create=false,protec
     return snapshot().visible(id);
   }
   errorBoundary(()=>{directory(root,create&&(!owner||owner==='separate'));snapshot();})();
-  const api={worker,save,add,bind,pauseQQ,removeBinding,setKey,updateVoiceUsage,
+  const api={worker,save,add,bind,pauseQQ,removeBinding,setKey,updateVoiceUsage,recycle,restore,purge,
+    trash:()=>snapshot().trash.map(trashView),
     get:id=>snapshot().visible(id),
     list:()=>{const state=snapshot();return state.ids.map(state.visible);},
     checkBinding:(id,appId)=>snapshot().checkBinding(id,appId),

@@ -46,7 +46,7 @@ export function callDialogue(profile,{
       return result.reaction;
     },
     async delegate({question,history,callContext,callTimeline,reasoningSession,onSpeechText,alive,hybrid=false,language='ja',signal,frame,viewDescription,screen=false,proactive=false,
-      previousTopic='',opener='',scene=false,unanswered=false,audioOnly=false,topicContext,topicIdeas=false}){
+      previousTopic='',opener='',scene=false,unanswered=false,audioOnly=false,topicContext,topicIdeas=false,callAvatar}){
       const run=profile.runId,version=profile.stamp,connection=profile.epoch;
       const ok=()=>canCall()&&alive()&&!signal?.aborted&&version===profile.stamp&&connection===profile.epoch;
       const local=hybrid&&localAsr;
@@ -80,6 +80,7 @@ export function callDialogue(profile,{
         if(!frame&&!visual&&!recent.length&&!background.length&&!memories.length&&!lastCall&&!(topicIdeas===true&&seed))return null;
         usage.start();
         const result=await ask(transcript(recent),'',{hybrid:true,proactive:true,language,frame,screen,signal,audioOnly,
+          ...(callAvatar?{callAvatar}:{}),
           ...(visual?{viewDescription:visual}:{}),
           topicIdeas:topicIdeas===true,background,memories,lastCall,time:localTime(now()),
           previousTopic,scene:scene===true,unanswered:unanswered===true,web:{reason:'off'}});
@@ -120,6 +121,7 @@ export function callDialogue(profile,{
       ctx.web=!past&&!viewDescription&&allowVoiceWeb()&&!frame?web.plan({...profile.data},question,false):{reason:'off'};
       if(hybrid){
         Object.assign(ctx,{hybrid:true,language,signal,frame,screen:!!(frame||ctx.viewDescription)&&screen,summary:profile.data.digest?.text?.slice(-1000)});
+        if(callAvatar)ctx.callAvatar=callAvatar;
         if(local&&typeof onSpeechText==='function')ctx.onSpeechText=part=>ok()&&onSpeechText(part);
         if(snapshot){
           ctx.summary=snapshot.digest?.slice(-1000);

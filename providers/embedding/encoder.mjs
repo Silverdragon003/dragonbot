@@ -1,7 +1,7 @@
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {modelRoot} from '../../platform/paths.mjs';
-import {Tokenizer,InferenceSession,Tensor} from '../../src/memory/engine/runtime.mjs';
+import {Tokenizer,InferenceSession,Tensor} from './runtime.mjs';
 
 const local=name=>join(modelRoot,name);
 const read=name=>JSON.parse(readFileSync(local(name),'utf8'));

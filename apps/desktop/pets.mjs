@@ -26,7 +26,7 @@ export function panelUpdate(body){
 // Native actions never enter a web endpoint. A renderer may only edit its
 // explicitly selected companion at a known revision. Drag/wheel bursts are
 // grouped into one conditional write and never erase a concurrent edit.
-export function createPets({electron,client,node,localRoot,hidden=false,notify=()=>{},changed=()=>{},showPanel,
+export function createPets({electron,client,node,localRoot,consent,hidden=false,notify=()=>{},changed=()=>{},showPanel,
   makeSurface=createSurface,makeWake=createWake,preview=openAvatarPreview}){
   const slots=new Map(),jobs=new Set();
   let instance=0,closed=false,paused=false,offline=true,healthy=false,reading,version=0,clock,deviceId='',devices=[];
@@ -74,6 +74,7 @@ export function createPets({electron,client,node,localRoot,hidden=false,notify=(
   function attach(s,source,grant){
     const {id}=s.profile;
     const surface=makeSurface({electron,entry:{...s.profile,options:current(s)},url:source?.url,grant,hidden,index:s.index,locked:s.locked,
+      consent:grant?consent:undefined,
       save:patch=>s.surface===surface?queue(s,patch):Promise.resolve(),onState:()=>{if(valid(s))changed();},
       onMenu:win=>{if(valid(s)&&s.surface===surface)electron.Menu.buildFromTemplate(menu(s)).popup({window:win});},
       onMissing:()=>{

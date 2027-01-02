@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {tmpdir} from 'node:os';
 import {basename,dirname,join} from 'node:path';
-import {existsSync,mkdirSync,mkdtempSync,readFileSync,writeFileSync,realpathSync,readdirSync,renameSync,rmSync} from 'node:fs';
+import {existsSync,linkSync,mkdirSync,mkdtempSync,readFileSync,writeFileSync,realpathSync,readdirSync,renameSync,rmSync,symlinkSync,unlinkSync} from 'node:fs';
 import {randomBytes} from 'node:crypto';
 import {execFile,spawn} from 'node:child_process';
 import {promisify} from 'node:util';
@@ -11,6 +11,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {projectRoot} from '../../platform/paths.mjs';
 import {createProtection} from '../../platform/runtime/protection.mjs';
 import {startHost,preview,transition} from '../../apps/server/host.mjs';
+import {copyResources} from '../../apps/server/resources.mjs';
 import {identityFile,openProfiles} from '../../apps/server/profiles.mjs';
 import {sendControl} from '../../apps/server/control.mjs';
 import {createLegacyReader} from '../../apps/server/legacy-reader.mjs';
@@ -54,6 +55,84 @@ function isolated(t,kind='standard'){
   const legacyStartup=()=>({check:none,activate:none,restore:none});
   return {...opts,protection,acquire,legacyStartup,legacyReader:()=>async()=>({ok:true}),confirm:true};
 }
+
+test('resource migration rejects aliases, ambiguous voice paths and linked editable data before publishing files',t=>{
+  const {app,root}=fixture(t,'standard');
+  const source=join(app,'local'),target=join(dirname(root),'3.0','local');
+  mkdirSync(dirname(target));
+  const config=join(source,'config.json'),copy=()=>copyResources(source,target);
+  assert.throws(()=>copyResources(source,join(source,'nested')),{code:'migration-path'});
+  for(const value of ['{','null','[]','{"ttsHome":0}']){
+    writeFileSync(config,value);
+    assert.throws(copy,{code:'migration-config'});
+  }
+  for(const path of ['../tts',join(app,'model'),'../../different/../app/local/tts']){
+    writeFileSync(config,JSON.stringify({ttsHome:path}));
+    assert.throws(copy,{code:'migration-voice-path'});
+  }
+  writeFileSync(config,JSON.stringify({ttsHome:join(dirname(root),'external')}));
+  const linked=join(source,'prompts','linked.md');
+  linkSync(config,linked);
+  assert.throws(copy,{code:'migration-file'});
+  unlinkSync(linked);
+  const redirected=join(source,'avatar');
+  symlinkSync(root,redirected,process.platform==='win32'?'junction':'dir');
+  assert.throws(copy,{code:'migration-file'});
+  unlinkSync(redirected);
+  assert.equal(existsSync(target),false);
+  assert.equal(copy().copied,1);
+  const before=readFileSync(config);
+  writeFileSync(join(target,'config.json'),'{}');
+  assert.deepEqual(readFileSync(config),before);
+  assert.throws(copy,{code:'migration-resource-conflict'});
+});
+
+test('a detached installation can restart without 2.x, then restore its previous resource binding',async t=>{
+  const plan=isolated(t),{root,app}=plan,base=dirname(root);
+  const source=join(app,'local'),resourceRoot=join(base,'current'),previous=join(base,'previous');
+  const options={...plan,resourceRoot};
+  const profiles=openProfiles({...options,create:true}).list();
+  const personal=join('prompts','人格设定.md');
+  writeFileSync(join(source,personal),'isolated persona');
+  writeFileSync(join(source,'skip.log'),'not a runtime asset');
+  writeFileSync(join(source,'config.json'),'{}');
+  mkdirSync(join(source,'asr'));
+  writeFileSync(join(source,'asr','tokens.txt'),'fixture');
+  await transition({...options,action:'switch'});
+  await assert.rejects(transition({...options,action:'detach',confirm:false}),{code:'confirm'});
+  mkdirSync(resourceRoot);
+  const config=join(resourceRoot,'config.json');
+  writeFileSync(config,'{"custom":true}');
+  await assert.rejects(transition({...options,action:'detach'}),{code:'migration-resource-conflict'});
+  assert.equal(readFileSync(config,'utf8'),'{"custom":true}');
+  assert.equal(existsSync(join(resourceRoot,personal)),false);
+  writeFileSync(config,'{}');
+  const report=await transition({...options,action:'detach'});
+  assert.equal(report.copied,2);assert.equal(report.reused,1);
+  assert.equal((await transition({...options,action:'detach'})).copied,0);
+  assert.equal(existsSync(join(resourceRoot,'skip.log')),false);
+  renameSync(app,previous);
+  for(const launch of [options,{...options,app:undefined}]){
+    const host=await startHost(launch);
+    try{
+      assert.equal(host.localRoot,resourceRoot);
+      assert.deepEqual(host.profiles.list().map(p=>p.id),profiles.map(p=>p.id));
+      assert.equal(readFileSync(join(host.localRoot,personal),'utf8'),'isolated persona');
+      assert.equal(JSON.stringify(host.status()).includes(previous),false);
+    }finally{await host.stop();}
+  }
+  await assert.rejects(startHost({...options,resourceRoot:base}),{code:'migration-path'});
+  await assert.rejects(startHost({...options,app:previous}),{code:'migration-path'});
+  renameSync(previous,app);
+  await assert.rejects(transition({...options,action:'rollback',legacyReader:()=>async()=>({ok:false})}),{code:'migration-legacy'});
+  const continued=await startHost({...options,app:undefined});
+  try{assert.equal(continued.localRoot,resourceRoot);}finally{await continued.stop();}
+  assert.equal((await transition({...options,action:'reattach'})).detached,false);
+  const linked=await startHost(options);
+  try{assert.equal(linked.localRoot,source);}finally{await linked.stop();}
+  assert.equal((await transition({...options,action:'rollback'})).to,'2.x');
+  assert.equal(readFileSync(join(source,personal),'utf8'),'isolated persona');
+});
 
 test('an external journal cannot initialize a replacement directory or authorize a different archive',async t=>{
   const plan=isolated(t),{root}=plan,base=dirname(root);
@@ -234,6 +313,7 @@ for(const kind of ['standard','portable'])test('real bridges on an isolated '+ki
   // a real user's legacy mutex or shortcuts from this integration fixture.
   const legacyStartup=()=>({
     check:()=>({state:owner}),
+    details:()=>({directory:'test-startup',disabled:[]}),
     activate(){if(interrupted){interrupted=false;throw Error('interrupt');}return {state:owner='active'};},
     restore(){return {state:owner='legacy'};}
   });
@@ -270,6 +350,10 @@ for(const kind of ['standard','portable'])test('real bridges on an isolated '+ki
   t.after(()=>host.stop({force:true}));
   const status=await sendControl(plan,{action:'status'});
   assert.equal(status.companions[0].qqPaused,true);
+  assert.ok(!JSON.stringify(status).includes('test-startup'));
+  assert.deepEqual(await sendControl(plan,{action:'desktop-login'}),
+    {directory:'test-startup',disabled:[],online:false,noBili:false});
+  await assert.rejects(sendControl(plan,{action:'desktop-login',path:'other'}),{code:'unsupported'});
   const msg={type:'memory',section:'notes',action:'list'};
   const {revision}=await host.service.command('astra',msg);
   const result=await host.service.command('astra',{...msg,revision,action:'add',text,pinned:true});

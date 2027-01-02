@@ -20,9 +20,9 @@ test('platform capabilities distinguish a Windows preview from macOS and Linux w
       devices:'receiver',gpu:'untested'
     });
   }
-  for(const kind of ['standard','portable',undefined]){
-    assert.equal(platformReport({env:mockEnv,platform:'win32',kind}).login,'unavailable');
-  }
+  for(const kind of ['standard','portable'])
+    assert.equal(platformReport({env:mockEnv,platform:'win32',kind}).login,'desktop');
+  assert.equal(platformReport({env:mockEnv,platform:'win32'}).login,'unavailable');
 });
 
 test('only the explicit container flag reports a backend-only package, including on a desktop host',()=>{

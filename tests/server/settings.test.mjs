@@ -192,6 +192,25 @@ test('shared voice library mutations exclude competing writes even from a differ
   assert.equal((await run('another','voiceEdit',edit)).result,'ok');
 });
 
+test('deleted voices stay out of local and remote settings, edits and auditions, even with an old worker menu',async()=>{
+  const {menus,stats,commands,view,run}=sample();
+  menus.voice.voices.push({id:'buried',name:'旧录音',hidden:true,language:'ja'});
+  stats.ttsJa='buried';stats.qqTtsJa='old';
+  for(const ctx of [{},phone]){
+    const settings=view(id,ctx);
+    assert.doesNotMatch(JSON.stringify(settings),/hiddenVoices|hidden-voice|buried|旧录音/);
+    assert.equal(settings.preferences.ttsJa,'');
+    assert.equal(settings.preferences.qqTtsJa,'');
+    assert.deepEqual(settings.choices.ttsJa,[{id:'iro',name:'银龙'}]);
+  }
+  for(const voiceId of ['old','buried']){
+    await assert.rejects(run(id,'voiceEdit',{voiceId,operation:'restore',revision:stamp}),invalid);
+    await assert.rejects(run(id,'voiceEdit',{voiceId,operation:'remove',revision:stamp}),invalid);
+    await assert.rejects(run(id,'audition',{voiceId,mode:'reference'}),invalid);
+  }
+  assert.deepEqual(commands,[]);
+});
+
 test('local tools use fixed message types, validate destinations and never pass raw worker results through',async()=>{
   const {service,run,menus,commands,view}=sample();
   menus.studio=localUrl;

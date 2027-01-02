@@ -1,3 +1,4 @@
+import {luna,terra} from '../../sdk/model-routes.mjs';
 import {modelFor,voiceDefaults} from '../tts/tts-models.mjs';
 import {asrManifest,senseAsr,defaultSenseLanguage,validSenseLanguage} from '../asr/local-asr.mjs';
 import {defaultModel,deepseekModels,flash,modelId} from '../profile.mjs';
@@ -6,11 +7,10 @@ export {callRanges,defaultInviteMs,maxInviteMs,defaultDuration,longestDuration,
   sessionBudget,sightPolicy,topicPolicy} from '../../core/sessions/call-options.mjs';
 
 // Keep the original three model IDs readable in existing account vaults.
-const luna='gpt-6-luna';
 const translators=Object.freeze({
   [luna]:{name:'GPT-6 Luna',hint:'出字幕快，费用较低。'},
-  'gpt-6.1-terra':{name:'GPT-6.1 Terra',hint:'人称容易翻反时可以试试，速度稍慢。'},
-  'gpt-6.3-astra':{name:'GPT-6.3 Astra',hint:'适合复杂语境，耗时和费用较高。'}
+  [terra]:{name:'GPT-6.1 Terra',hint:'人称容易翻反时可以试试，速度稍慢。'},
+  [defaultModel]:{name:'GPT-6.3 Astra',hint:'适合复杂语境，耗时和费用较高。'}
 });
 export const officialTranslator=id=>typeof id==='string'&&Object.hasOwn(translators,id);
 export function automaticTranslator(profile){

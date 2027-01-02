@@ -230,6 +230,7 @@ test('one bridge applies its own identity to chat, call skill, voices and the tw
   for(const mode of [false,'live-ja','live-zh']){
     const session=JSON.stringify(liveSession({nativeVoice:'marin'},mode,{avatarMode:'full'}));
     assert.match(session,/小满/);
+    assert.match(session,/Live2D 形象就是你的虚拟身体/);
     assert.doesNotMatch(session,/reasoning_effort|api(Chat|Call)Effort/);
     assert.doesNotMatch(session,/银龙|銀竜|アストラ|custom-only/);
     if(mode)assert.match(session,/轻快一点/);

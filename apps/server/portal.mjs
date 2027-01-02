@@ -8,6 +8,7 @@ import {createManagementHttp} from './http.mjs';
 import {createManagement} from './management.mjs';
 import {createConnections} from './connections.mjs';
 import {createSettings} from './settings.mjs';
+import {openAvatarPreview} from '../call/avatar-studio.mjs';
 import {fault} from './worker.mjs';
 
 function webAssets(){
@@ -77,7 +78,10 @@ export function createPortal(host,options={}){
       case 'panel-open':
       case 'web':{
         if(!local){
-          const server=createManagementHttp(base());
+          const server=createManagementHttp({...base(),portrait:(id,parentOrigin)=>{
+            const profile=host.profiles.get(id);
+            return openAvatarPreview(host.localRoot,profile.avatar,{parentOrigin});
+          }});
           local=server.listen().then(()=>server,error=>{local=null;throw error;});
         }
         const listener=await local;

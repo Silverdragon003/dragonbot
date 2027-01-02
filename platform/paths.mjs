@@ -53,8 +53,3 @@ export const blueWhale = Object.freeze({
   sha256:'0b247cf91202d1399b4ef41a65bbd3d3778e481f62dbb64729e43ac80f046ac8',
   refText:'谁是吃白饭的大肥鱼啊？我刚才明明在认真思考，只是，肚子有一点点饿嘛。你先别走好不好？这次，我真的会做对的。哼，做好了又不是为了让你夸我。那个，晚饭能不能多添一碗？就一碗。'
 });
-
-export function promptFile(name, root) {
-  const personal = join(root ? join(root, 'local') : localRoot, 'prompts', name);
-  return existsSync(personal) ? personal : join(root ?? projectRoot, 'prompts', name);
-}

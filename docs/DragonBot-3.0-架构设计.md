@@ -27,7 +27,7 @@
 
 ### 谁需要一直运行
 
-在 [2.x 的启动流程](开发指南.md)里，Windows 面板负责读档和启动每个伙伴的 Node.js 进程。3.0 把这两件事交给独立后台，保留已有的伙伴进程、推理服务和通话页。先验证没有面板时，伙伴能否正常上线、通话和保存记忆。
+在 2.x 的启动流程里，Windows 面板负责读档和启动每个伙伴的 Node.js 进程。3.0 把这两件事交给独立后台，保留已有的伙伴进程、推理服务和通话页。先验证没有面板时，伙伴能否正常上线、通话和保存记忆。
 
 ```text
 本机浏览器 ──────┐
@@ -78,14 +78,14 @@ plugins/       qq  bilibili  search  proactive
 apps/          server  web  desktop  call
 platform/      windows  linux  macos  runtime  storage
 sdk/           类型、消息校验、模拟后端和接口测试
-voice/         现有 Python 推理进程
+providers/tts/runtime/         现有 Python 推理进程
 ```
 
 这一布局已经落到 `dev/3.0`。在[独立示例](3.0-Core.md)中，宿主可以只加载 [Core](../core/index.mjs)。实际后台从[启动命令](../scripts/dragonbot.mjs)进入，[主进程](../apps/server/host.mjs)负责档案和子进程，[伙伴入口](../apps/server/bridge.mjs)组装供应商与插件。[渠道协调代码](../apps/server/dialogue.mjs)和独立示例调用同一个[伙伴运行时](../core/companions/runtime.mjs)，按伙伴管理历史、通话、整理和跟进。
 
 核心定义自己需要的接口，宿主注入实现。核心不能导入 Electron、WPF、具体模型包或平台 SDK。[工作进程消息](../sdk/worker.mjs)在接收端校验版本、类型和请求编号。[依赖检查](../scripts/check-layers.mjs)在构建时检查静态导入、类型导入和动态加载的位置。
 
-旧 `desktop/` 和 `src/` 保留 Windows 面板及其兼容入口。已有向量记忆的依赖安装位置仍在 `src/memory/engine/`，由向量适配器按需加载。开发新功能时，先按上面的模块分工选择目录。
+Windows 完整源码的 **启动 DragonBot.cmd** 进入 [Electron 客户端](../scripts/desktop.mjs)，[Windows 快捷方式](../platform/windows/shortcuts.ps1)由平台层处理。向量记忆的运行时和独立依赖放在 [providers/embedding/](../providers/embedding/)，由向量适配器按需加载。通话页和[录像修复工具](../apps/call/tools/repair.html)归入 `apps/call/`。
 
 ## 03　从第二个流式 TTS 开始
 
@@ -255,7 +255,7 @@ interface ReadyVoice {
 
 ### 先守住原有档案
 
-当前 [Windows 面板](../desktop/panel.ps1)和[伙伴管理](../desktop/companions.ps1)承担了名册、凭据、启动和进程管理。[原版后台](../apps/server/dialogue.mjs)在加载档案时就可能写回数据。预览不能为了列出伙伴而直接启动旧工作进程。
+2.x Windows 面板负责名册、凭据、启动和进程管理，旧版伙伴进程在加载档案时就可能写回数据。3.0 [切换工具](3.0-后台与切换.md)通过 `--app` 指定保留的 2.x 安装，[读档模块](../apps/server/legacy-reader.mjs)先校验旧版文件。列出档案时不会启动旧面板或旧工作进程。
 
 | 对象 | 3.0 兼容期的处理 |
 | --- | --- |
@@ -311,7 +311,7 @@ Windows 的 [CurrentUser 保护范围](https://learn.microsoft.com/en-us/dotnet/
 
 | 取舍 | 建议 | 代价 |
 | --- | --- | --- |
-| 什么时候换掉 WPF | 第 3 阶段允许在副本上验证独立后台，第 4 阶段才提供用户主动选择的预览入口。桌宠和回退验收通过后再讨论默认入口。 | 两套入口需要并行维护一段时间。 |
+| 如何保留旧版入口 | 3.0 的 Windows 入口使用 Electron。2.x 面板只保留在独立的旧安装里，已有档案经演练和确认后才能切换。 | 需要保留匹配的旧安装以验证读档和回退。 |
 | 如何兼容老伙伴 | 在 Windows 上先保留原加密格式和单一正式档案。跨系统迁移单独做。 | 新的持久化功能需要考虑 2.x 能否读回。 |
 | 社区如何扩展 | 先开放带模拟测试的适配器接口和内置插件开发方式。有第二个真实实现后再稳定接口版本。 | 暂时不能从界面安装任意第三方代码。 |
 

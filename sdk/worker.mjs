@@ -44,7 +44,9 @@ export function validCommand(item){
   const {type,request}=item;
   if(exists(request)&&!sequence(request))return false;
   switch(type){
-    case 'audition':if(item.cancel===true)return !exists(request);break;
+    case 'audition':
+      if(item.cancel===true)return sequence(item.target)&&Object.keys(item).every(k=>['v','type','cancel','target'].includes(k));
+      break;
     case 'nativeVoice':if(item.action==='cancel')return !exists(request);break;
     case 'selectBot':return !exists(request)&&text(item.appId,128);
     case 'confirmBinding':return !exists(request)&&bool(item.accepted);
@@ -63,7 +65,9 @@ export function validCommand(item){
     case 'bili':return action(item,['login','cancel','logout','resume']);
     case 'import':case 'export':return action(item,['apply','preview'])&&
       (item.kind==='memory'||type==='import'&&['voice','voiceEdit'].includes(item.kind));
-    case 'audition':return voiceId(item.voiceId)&&['ja','zh'].includes(item.language)&&!item.cancel;
+    case 'audition':return voiceId(item.voiceId)&&
+      Object.keys(item).every(k=>['v','type','request','voiceId',exists(item.mode)?'mode':'language'].includes(k))&&
+      (exists(item.mode)?['reference','native','vc'].includes(item.mode):['ja','zh'].includes(item.language));
     case 'phoneTunnel':return action(item,['read','clear','save','test','cancel']);
     case 'nativeVoice':return action(item,['create','link','save','preview','remove','detail']);
     default:return false;

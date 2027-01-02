@@ -247,6 +247,30 @@ test('catalogue only uses the persisted endpoint and matching credential, never 
     models:[{id:'one',label:'One',images:true,efforts:['low'],window:32000}]});
 });
 
+test('catalogues run independently, share in-flight reads and retain general model grouping after filtering',async t=>{
+  const wait=Promise.withResolvers(),lookups=[];
+  const {a,profiles,run,busy}=fixture(t,{lookup:async(_,request)=>{
+    lookups.push(request.action);
+    if(request.action==='subscription')return {models:[{id:'sub-1'}]};
+    await wait.promise;
+    return {ids:['gpt-good',request.credential,'audio-test'],chatCount:2};
+  }});
+  profiles.setKey(a,'openai','fake-secret');
+  const revision=profiles.get(a).revision;
+  const get=source=>run(a,'models',{source,revision});
+  const first=get('api'),same=get('api');
+  assert.ok(busy(a)&&busy());
+  assert.equal(busy(a,{includeLookups:false}),false);
+  assert.equal((await get('subscription')).models[0].id,'sub-1');
+  wait.resolve();
+  const data=await first;
+  assert.deepEqual(await same,data);
+  assert.deepEqual(lookups,['models','subscription']);
+  assert.equal(data.chatCount,1);
+  assert.deepEqual(data.models.map(row=>row.id),['gpt-good','audio-test']);
+  assert.equal(busy(),false);
+});
+
 test('stale catalogue work is rejected and raw error text cannot reach the browser',async t=>{
   let response=Promise.withResolvers();
   const {a,b,profiles,run,busy}=fixture(t,{lookup:()=>response.promise});

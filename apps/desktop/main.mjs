@@ -62,7 +62,9 @@ async function start(){
   client=createControlClient({root:location.root});
   const {status}=await connectDesktop(client,options);
   if(status.version!==1||status.kind!==location.kind)throw Object.assign(Error('protocol'),{code:'protocol'});
-  const login=loginControl({app,options,kind:status.kind});
+  const entry=status.kind!=='separate'&&!options.attach?
+    await client.send({action:'desktop-login'}).catch(()=>null):null;
+  const login=loginControl({app,shell:electron.shell,options,entry,kind:status.kind});
   desktop=await openDesktop({electron,client,options,login,quit});
 }
 start().catch(error=>{

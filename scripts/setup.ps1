@@ -35,7 +35,8 @@ function Get-SetupPin([string]$file) {
 function Test-SetupNode([string]$path) {
     if(!$path -or ![IO.File]::Exists($path)){return $false}
     if($path -eq $portable -and (Get-SetupDigest $path) -ne $nodeHash){return $false}
-    return [Diagnostics.FileVersionInfo]::GetVersionInfo($path).FileMajorPart -ge 22
+    $v=[Diagnostics.FileVersionInfo]::GetVersionInfo($path)
+    return ($v.FileMajorPart -gt 22 -or ($v.FileMajorPart -eq 22 -and $v.FileMinorPart -ge 13))
 }
 function Install-SetupNode {
     if(Test-Path -LiteralPath $bin){throw "已有便携版不完整或校验失败。请移走 local\tools\$package 后重试。"}
@@ -53,7 +54,7 @@ function Install-SetupNode {
                 [IO.File]::Copy($packed,$part)
             }else{
                 $curl=Join-Path $env:SystemRoot 'System32\curl.exe'
-                if(![IO.File]::Exists($curl)){throw '缺少系统 curl.exe，请先安装 Node.js 22 或更高版本（含 npm）。'}
+                if(![IO.File]::Exists($curl)){throw '缺少系统 curl.exe，请先安装 Node.js 22.13 或更高版本（含 npm）。'}
                 $official="https://nodejs.org/dist/v$version/$package.zip"
                 $mirrors=@("https://cdn.npmmirror.com/binaries/node/v$version/$package.zip","https://npmmirror.com/mirrors/node/v$version/$package.zip")
                 $targets=@($official)
@@ -68,7 +69,7 @@ function Install-SetupNode {
                     if($url -ne $targets[-1]){Write-Host '该源过慢或不可用，正在切换下载源…' -ForegroundColor Yellow}
                 }
             }
-            if(![IO.File]::Exists($part) -or (Get-SetupDigest $part) -ne $zipHash){throw 'Node.js 安装包下载或校验失败。请换源重试，或自行安装 Node.js 22 以上版本。'}
+            if(![IO.File]::Exists($part) -or (Get-SetupDigest $part) -ne $zipHash){throw 'Node.js 安装包下载或校验失败。请换源重试，或自行安装 Node.js 22.13 或更高版本。'}
             [IO.File]::Move($part,$archive)
         }finally{if([IO.File]::Exists($part)){[IO.File]::Delete($part)}}
     }
@@ -97,7 +98,7 @@ function Install-SetupNode {
            [IO.Path]::GetFileName($stage) -match '^\.unpack-[0-9a-f-]+$'){Remove-Item -LiteralPath $stage -Force -Recurse}
     }
 }
-Write-Host 'DragonBot  ·  Windows 环境配置' -ForegroundColor Cyan
+Write-Host 'DragonBot 3.0  ·  Windows 环境配置' -ForegroundColor Cyan
 $installed=Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
 $pinnedNode=Get-SetupPin 'node-path.txt'
 $pinnedNpm=Get-SetupPin 'npm-path.txt'
@@ -111,9 +112,9 @@ foreach($candidate in @($pinnedNode,$installed.Source,$portable)){
     if([IO.File]::Exists($cli)){$node=$candidate;$npm=$cli;break}
 }
 if(!$node){
-    if($mode -eq 'check'){throw '未找到 Node.js 22 或更高版本。双击安装环境.cmd 即可配置。'}
+    if($mode -eq 'check'){throw '未找到 Node.js 22.13 或更高版本。双击安装环境.cmd 即可配置。'}
     if(!$mode){
-        Write-Host "未找到完整的 Node.js 22+ 与 npm。可在项目 local\ 下安装便携 Node.js $version，不改系统 PATH。"
+        Write-Host "未找到完整的 Node.js 22.13+ 与 npm。可在项目 local\ 下安装便携 Node.js $version，不改系统 PATH。"
         $sourceName=@{cn='国内镜像优先';auto='自动选源';offline='仅离线文件';official='仅官方源'}[$env:DRAGONBOT_SOURCE]
         Write-Host "本次来源 $sourceName。自动选源和国内优先可能使用第三方镜像，下载后校验。"
         $choice=Read-Host '回车继续，M 切换下载源，N 退出'

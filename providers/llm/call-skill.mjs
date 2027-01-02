@@ -1,10 +1,10 @@
-import {companion} from '../profile.mjs';
+import {traits,companion} from '../profile.mjs';
 import {readFileSync} from 'node:fs';
 import {looksSecret,sensitive} from '../../core/memory/guards.mjs';
 
 // This skill is packaged with Astra. Only the application supplies the text
 // and the current authenticated sender. Model output never supplies a target.
-const file=new URL('../../skills/astra-call/SKILL.md',import.meta.url);
+const file=new URL('./call-skill.md',import.meta.url);
 const source=readFileSync(file,'utf8').replace(/^\uFEFF/,'').replaceAll('\r','');
 export const callInstructions=source.replace(/^---\n[\s\S]*?\n---\n/,'').trim();
 export const callChoices=['none','voice','video','ask_voice','ask_video'];
@@ -71,9 +71,9 @@ export function voiceCommand(value){
   if(/^\/视频通话(?:\s*(?:开始|start))?$/.test(text))return 'video';
   if(/^\/(?:电话|通话|语音通话|加速通话|call)(?:\s*(?:开始|start))?$/.test(text))return 'invite';
   if(text.startsWith('/')||text.length>80)return '';
-  const normalized=simple(text),name=simple(companion.name);
-  const t=companion.legacy?normalized.replace(/^(?:astra|阿斯特拉|龙娘|银龙大人)/,''):
-    name&&normalized.startsWith(name)?normalized.slice(name.length):normalized;
+  const normalized=simple(text);
+  const name=[companion.name,...traits().aliases].map(simple).find(key=>key&&normalized.startsWith(key));
+  const t=name?normalized.slice(name.length):normalized;
   if(/^(?:挂了吧|挂断(?:视频|语音)?(?:电话|通话)?|结束(?:视频|语音)?通话|取消(?:通话|电话|视频)(?:邀请)?|别打了|先不打了|不用打了|电话挂了吧)$/.test(t))return 'end';
   const core=t.replace(/(?:(?:好吗|好不好|行吗|好嘛|怎么样|好么|可以吗|可以嘛|吧|嘛|呀|吗|呗|啦|啊|呢|哇|哟))+$/u,'');
   const p=core.replace(/^(?:(?:我现在想|我想要|我想|想要|想|要不要|可以|能不能|现在|咱俩|咱们|我们|要不然|要不|来|一起|跟你|和你|给你|给我|帮我|跟我|和我|麻烦你|请你|请|直接|再|先|开个|接个)){0,5}/u,'');

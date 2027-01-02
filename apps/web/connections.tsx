@@ -1,39 +1,61 @@
 import {useEffect,useState} from 'react';
 import {Check,ChevronRight,MessageCircle,Pause,Play,QrCode,ShieldCheck,Smartphone} from 'lucide-react';
-import {api,ApiError,command,pathFor,type Device,type Devices,type Grant,type Message} from './api';
+import {api,ApiError,command,pathFor,type Companion,type Device,type Devices,type Grant,type Message} from './api';
 import {Card,Heading,LinkRow,Load,Modal,QR,Spinner,Switch,useBoard,useFetch,useWork} from './shared';
+
+function qqHint(c:Companion,offline:boolean){
+  if(c.qqPaused)return 'QQ 已暂停，原来的绑定和记忆都保留着。';
+  if(offline)return '后台处于离线模式，联网后可以使用 QQ 私聊。';
+  if(c.state.issue==='noKey')return '请先在「伙伴管理」里配置聊天模型和密钥。';
+  if(!c.state.running)return '请先启动这位伙伴，再使用 QQ 私聊。';
+  if(!c.qqBound)return '绑定后就能在 QQ 私聊。电脑和手机通话无需绑定。';
+  switch(c.state.stats.qqState){
+    case 'online':return '已连接。暂停后保留绑定和记忆，通话不受影响。';
+    case 'paused':return 'QQ 已暂停，原来的绑定和记忆都保留着。';
+    case 'connecting':return '正在连接 QQ，可以先打电话。';
+    case 'retry':return 'QQ 正在重连，通话不受影响。';
+    case 'blocked':return 'QQ 拒绝连接。请检查机器人的上线或沙箱状态。';
+    case 'badLogin':return 'QQ 登录失败。请检查网络，或重新扫码。';
+    case 'disconnected':return 'QQ 已离线，仍可使用记忆和通话。';
+    default:return '已绑定，等待连接 QQ。';
+  }
+}
 
 export function QQPanel(){
   const {current:c,roster,refresh,navigate}=useBoard(),{perform,busy}=useWork();
   const {item:q,error,reload}=useFetch<Message>(pathFor(c.id,'/qq'),c.state.run,1800);
   const pending=q?.session;
   const needKey=c.state.issue==='noKey';
-  const blocked=roster.offline||busy||!c.state.running;
+  const offline=roster.offline||c.state.offline;
+  const blocked=offline||busy||!c.state.running;
+  const online=c.qqBound&&!c.qqPaused&&c.state.running&&!offline&&c.state.stats.qqState==='online';
+  const canPause=!pending||q?.issue==='pauseRequired'&&!c.qqPaused;
   const commandQQ=(action:string,more={})=>perform(async()=>{
     await command(c.id,'qq.'+action,{...(['select','confirm','cancel'].includes(action)?{session:pending}:{}),...more});
     reload();await refresh();
   });
   useEffect(()=>{if(q?.phase==='done')void refresh();},[q?.phase,refresh]);
   return <>
-    <Heading title="QQ 连接" caption="绑定后可在 QQ 私聊。只打电话可以跳过这一步。"/>
+    <Heading title="QQ" caption={'仅对 '+c.name+' 生效，修改后自动保存。'}/>
     <Card>
-      <LinkRow icon={MessageCircle} title={c.name} desc={!c.qqBound?'尚未绑定':c.qqPaused?'已暂停收发':c.state.stats.qqState==='online'?'已连接 QQ':'已绑定，等待连接'}
-        extra={c.qqBound&&<button disabled={busy||c.qqPaused&&blocked} onClick={()=>commandQQ(c.qqPaused?'resume':'pause')}>
-          {c.qqPaused?<><Play/>恢复</>:<><Pause/>暂停</>}</button>}/>
-      {roster.offline?<p className="hint">当前是离线模式。使用 --online 启动后台后可以绑定 QQ。</p>:needKey&&
-        <button className="plain" onClick={()=>navigate('profile')}>先配置模型与密钥<ChevronRight/></button>}
-      {!q?<Load error={error} retry={reload}/>:<div className="stack section-pad">
+      <LinkRow icon={MessageCircle} title="QQ 私聊" desc={qqHint(c,offline)} extra={<div className="btn-row qq-actions">
+        {c.qqBound&&<button disabled={busy||!canPause||c.qqPaused&&blocked} onClick={()=>commandQQ(c.qqPaused?'resume':'pause')}>
+          {c.qqPaused?<><Play/>启用 QQ</>:<><Pause/>暂停 QQ</>}</button>}
+        {q&&!pending&&<button disabled={blocked||needKey} className={c.qqBound?'plain':'primary'} onClick={()=>commandQQ('scan')}>
+          <QrCode/>{c.qqBound?'重新扫码':'绑定 QQ'}</button>}
+      </div>}/>
+      {!offline&&needKey&&<button className="plain" onClick={()=>navigate('profile')}>配置模型与密钥<ChevronRight/></button>}
+      {!q?<Load error={error} retry={reload}/>:!!(pending||q.issue||q.phase==='done'&&online)&&<div className="stack section-pad">
         {q.issue&&<div className="notice">{new ApiError(q.issue).message}</div>}
         {q.phase==='qr'&&q.matrix&&<div className="stack center"><QR matrix={q.matrix}/><p>用手机 QQ 扫码，在腾讯页面确认。</p></div>}
-        {q.phase==='chooseBot'&&<><p>选择这位伙伴专用的机器人。</p>{q.apps?.map(appId=>
+        {q.phase==='chooseBot'&&<><p>选择 {c.name} 专用的 QQ 机器人。</p>{q.apps?.map(appId=>
           <button key={appId} disabled={busy} onClick={()=>commandQQ('select',{appId})}>AppID　{appId}</button>)}</>}
         {q.phase==='confirm'&&<><p>将机器人 {q.appId} 绑定给 {c.name}。{c.qqBound?'确认后会替换本伙伴原来的绑定。':''}</p>
           <button disabled={busy} className="primary" onClick={()=>commandQQ('confirm')}><Check/>确认绑定</button></>}
-        {q.phase==='pair'&&q.pin&&<><p>在你和这个 QQ 机器人的私聊中发送下面的文字，请勿转发。</p><strong className="code">绑定{q.pin}</strong></>}
-        {['opening','refresh','connecting'].includes(q.phase)&&<p><Spinner/> 正在连接，请稍候…</p>}
-        {q.phase==='done'&&<p className="hint">已确认绑定。可以在 QQ 里发一句「你好」试试。</p>}
-        <div className="btn-row">{pending?<button disabled={busy} onClick={()=>commandQQ('cancel')}>取消绑定流程</button>:
-          <button disabled={blocked||needKey} className="primary" onClick={()=>commandQQ('scan')}><QrCode/>{c.qqBound?'更换绑定':'扫码绑定 QQ'}</button>}</div>
+        {q.phase==='pair'&&q.pin&&<><p>请在这个 QQ 机器人的私聊里发一次下方口令，不要转发给别人。</p><strong className="code">绑定{q.pin}</strong></>}
+        {['opening','refresh','connecting'].includes(q.phase)&&<p><Spinner/> {q.phase==='connecting'?'正在连接 QQ…':'正在准备绑定…'}</p>}
+        {q.phase==='done'&&online&&<p className="hint">绑定成功。可以在 QQ 私聊发「/状态」试试。</p>}
+        {pending&&<div className="btn-row"><button disabled={busy} onClick={()=>commandQQ('cancel')}>取消本次绑定</button></div>}
       </div>}
     </Card>
   </>;

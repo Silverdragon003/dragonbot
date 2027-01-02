@@ -5,9 +5,11 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {randomBytes} from 'node:crypto';
 import {runInNewContext} from 'node:vm';
+import * as modules from 'node:module';
 import {digest,packFiles,resourceName,openBundle} from '../../apps/call/avatar-package.mjs';
 import {avatarLibrary,avatarRuntimes,loadAvatar,readCharacter,saveCharacter} from '../../apps/call/avatar.mjs';
 import {openAvatarStudio,openAvatarPreview} from '../../apps/call/avatar-studio.mjs';
+import {createPet} from '../../apps/call/studio/pet.js';
 import {cubismRuntime,cubismVersion} from '../../apps/call/cubism-runtime.mjs';
 import {createCalls} from '../../apps/call/live.mjs';
 import {expressionTriggers,liveSession} from '../../providers/realtime/live-model.mjs';
@@ -134,6 +136,9 @@ test('editor is isolated on loopback. Its credentials are not in GETs and cannot
   const post=(path,extra={},body='{}')=>fetch(origin+path,{method:'POST',headers:{...headers,...extra},body});
   const page=await fetch(origin);
   assert.equal(page.status,200);assert.ok(!(await page.text()).includes(hash.slice(1)));
+  assert.equal(page.headers.get('x-frame-options'),'DENY');
+  assert.match(page.headers.get('content-security-policy'),/frame-ancestors 'none';/);
+  assert.equal((await fetch(origin+'/portrait')).status,404);
   assert.match(page.headers.get('permissions-policy'),/microphone=\(\)/);
   assert.doesNotMatch(page.headers.get('content-security-policy'),/'unsafe-eval'|'unsafe-inline'/);
   for(const path of ['/local/model','/local/list','/api/watch','/studio/index.html','/preview.js','/preview.css','/cubism-core.js','/dragon-runtime.js'])
@@ -146,6 +151,125 @@ test('editor is isolated on loopback. Its credentials are not in GETs and cannot
   const list=await (await post('/local/list')).json();
   assert.deepEqual(list.engines,{cubism:false,langcore:false});assert.deepEqual(list.models,[]);
   s.close();assert.ok(s.closed);
+});
+const panelOrigin='http://127.0.0.1:4321';
+test('a portrait accepts only the exact origin of a numeric loopback port',t=>{
+  const root=sandbox(t);
+  for(const parentOrigin of [null,false,{},'', '*','https://127.0.0.1:5443','http://localhost:1234','http://127.0.0.2:1234',
+    'http://127.0.0.1','http://127.0.0.1:0','http://127.0.0.1:65536','http://127.0.0.1:0102',
+    panelOrigin+'/',panelOrigin+'#x',panelOrigin+'@example.org',panelOrigin+' *',panelOrigin+'\r\nX-Test: value'])
+    assert.throws(()=>openAvatarPreview(root,'off',{parentOrigin}),/本机管理地址/);
+  assert.equal(openAvatarPreview(root,'off',{parentOrigin:panelOrigin}),null);
+});
+test('only embedded HTML permits the panel and only the authenticated frame can release its model',
+  {skip:!modules.registerHooks},async t=>{
+  // Supply model bytes without shipping a renderer or bypassing verification in production.
+  const script=new URL('../../apps/call/avatar-studio.mjs?fixture',import.meta.url);
+  const hook=modules.registerHooks({resolve(name,context,next){
+    if(context.parentURL!==script.href||name!=='./avatar.mjs')return next(name,context);
+    return {shortCircuit:true,url:'data:text/javascript,'+encodeURIComponent(`
+      export const avatarLibrary=null,avatarRuntimes=null,readCharacter=null,saveCharacter=null;
+      export const loadAvatar=()=>({kind:'langcore',model:Buffer.from('fixture')});
+    `)};
+  }});
+  const {openAvatarPreview:preview}=await import(script.href).finally(()=>hook.deregister());
+  for(const embedded of [true,false]){
+    const s=await preview(sandbox(t),'silver',embedded?{parentOrigin:panelOrigin}:undefined);
+    t.after(()=>s.close());
+    const {origin,hash,pathname}=new URL(s.url);
+    assert.equal(pathname,embedded?'/portrait':'/');
+    assert.match(hash,/^#[0-9a-f]{48}$/);
+    const headers={origin,authorization:'Bearer '+hash.slice(1)};
+    const post=(name,extra)=>fetch(origin+'/local/'+name,{method:'POST',headers:{...headers,...extra}});
+    const page=await fetch(origin+pathname);
+    assert.equal(page.status,200);
+    assert.ok(!(await page.text()).includes(hash.slice(1)));
+    const csp=page.headers.get('content-security-policy').split('; ');
+    assert.ok(csp.includes('frame-ancestors '+(embedded?panelOrigin:"'none'")));
+    assert.equal(page.headers.get('x-frame-options'),embedded?null:'DENY');
+    assert.equal(page.headers.get('cross-origin-resource-policy'),embedded?'same-site':'same-origin');
+    assert.match(page.headers.get('permissions-policy'),/camera=\(\), microphone=\(\), display-capture=\(\)/);
+    assert.equal((await fetch(origin+(embedded?'/':'/portrait'))).status,404);
+    for(const route of ['/local/model','/local/view','/local/ready','/studio.js'])assert.equal((await fetch(origin+route)).status,404);
+    for(const name of ['view','model','ready']){
+      assert.equal((await post(name,{origin:panelOrigin})).status,403);
+      assert.equal((await post(name,{authorization:''})).status,403);
+    }
+    const view=await post('view');
+    assert.equal(view.headers.get('cross-origin-resource-policy'),'same-origin');
+    assert.equal(view.headers.get('x-frame-options'),'DENY');
+    assert.equal((await view.json()).parentOrigin,embedded?panelOrigin:undefined);
+    assert.equal(await (await post('model')).text(),'fixture');
+    assert.equal((await post('save')).status,404);
+    assert.equal((await post('ready')).status,embedded?200:404);
+    assert.equal(s.closed,embedded);
+  }
+});
+async function portrait({reduced=false,embedded=true,broken=false}={}){
+  const sent=[],painted=[],requests=[],events=new EventTarget();
+  const canvas=Object.assign(new EventTarget(),{dataset:{},clientWidth:300,clientHeight:480});
+  const document={querySelector:()=>canvas};
+  let now=0,frame,disposed=false;
+  const window={dragonPetBridge:new EventTarget(),async AstraStage(el,kind,model,signal,less){
+    if(broken)throw Error('renderer failed');
+    return {dispose(){disposed=true;},paint(dt,pose,jaw,screen,settings){
+      painted.push({jaw,talking:pose.talking,view:settings.view,reduced:less});
+    }};
+  }};
+  window.parent=embedded?{postMessage(data,target){sent.push({...data,target});}}:window;
+  const script=readFileSync(new URL('../../apps/call/studio/preview.js',import.meta.url),'utf8');
+  await runInNewContext(script.replace(/^import .*$/m,''),{window,document,createPet,AbortController,
+    location:{hash:'#token',pathname:embedded?'/portrait':'/'},history:{replaceState(){}},
+    matchMedia:()=>({matches:reduced}),performance:{now:()=>now},addEventListener:events.addEventListener.bind(events),
+    requestAnimationFrame(fn){frame=fn;},cancelAnimationFrame(){frame=null;},
+    async fetch(path){
+      requests.push(path);
+      return {ok:true,arrayBuffer:()=>new ArrayBuffer(0),
+        json:()=>({kind:'cubism',settings:{view:'portrait'},parentOrigin:embedded?panelOrigin:undefined})};
+    }});
+  return {canvas,sent,requests,window,get disposed(){return disposed;},
+    draw(time){now=time;frame?.(now);return painted.at(-1);},
+    send(data,origin=panelOrigin,source=window.parent){events.dispatchEvent(Object.assign(new Event('message'),{data,origin,source}));}};
+}
+test('portrait readiness follows the first paint, and mouth and shot commands require the exact parent',async()=>{
+  const p=await portrait();
+  assert.deepEqual(p.sent,[]);
+  assert.deepEqual(p.requests,['/local/view','/local/model','/local/ready']);
+  p.draw(50);
+  assert.deepEqual(p.sent,[{type:'portrait-ready',kind:'cubism',view:'bust',target:panelOrigin}]);
+  const mouth=level=>({type:'portrait-mouth',level}),full={type:'portrait-view',view:'full'};
+  for(const msg of [mouth(.9),full]){
+    p.send(msg,'http://127.0.0.1:4322');
+    p.send(msg,panelOrigin,{});
+  }
+  for(const n of [NaN,Infinity,'1',-1,1.1])p.send(mouth(n));
+  assert.deepEqual(p.draw(100),{jaw:0,talking:false,view:'portrait',reduced:false});
+  p.send(full);p.send(mouth(.75));
+  assert.deepEqual(p.draw(150),{jaw:.75,talking:true,view:'full',reduced:false});
+  p.send(mouth(0));assert.equal(p.draw(200).jaw,0);
+  p.send({type:'portrait-view',view:'bust'});p.send(mouth(1));
+  assert.equal(p.draw(250).jaw,1);
+  assert.deepEqual(p.draw(500),{jaw:0,talking:false,view:'portrait',reduced:false});
+  assert.equal(p.sent.length,1);
+  p.canvas.dispatchEvent(new Event('webglcontextlost'));
+  assert.deepEqual(p.sent.at(-1),{type:'portrait-failed',target:panelOrigin});
+  assert.ok(p.disposed);
+});
+test('failed frames release resources, reduced motion suppresses lips, and pet input stays separate',async()=>{
+  const broken=await portrait({broken:true});
+  assert.deepEqual(broken.sent,[{type:'portrait-failed',target:panelOrigin}]);
+  assert.equal(broken.requests.at(-1),'/local/ready');
+  const reduced=await portrait({reduced:true});
+  reduced.draw(320);reduced.draw(500);reduced.send({type:'portrait-mouth',level:1});
+  reduced.send({type:'portrait-view',view:'full'});
+  assert.deepEqual(reduced.draw(640),{jaw:0,talking:false,view:'full',reduced:true});
+  const pet=await portrait({embedded:false});
+  pet.send({type:'portrait-view',view:'full'});
+  assert.equal(pet.draw(50).view,'portrait');
+  pet.window.dragonPetBridge.dispatchEvent(Object.assign(new Event('message'),{data:{type:'pet',view:'full'}}));
+  assert.equal(pet.draw(150).view,'full');
+  assert.deepEqual(pet.sent,[]);
+  assert.deepEqual(pet.requests,['/local/view','/local/model']);
 });
 test('only configured special gestures enter the existing Decisions question, without model content',()=>{
   const preset=profile({gestures:{tail_wag:{kind:'param',id:'SecretTail',value:1},

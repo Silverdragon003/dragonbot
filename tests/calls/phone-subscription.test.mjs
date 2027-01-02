@@ -150,12 +150,15 @@ test('subscription replies follow actual playback, rebuilding only from the acce
   const delegate=forCall(hooks.delegate),history=[];
   async function say(question,extra={},played=true){
     const r=await delegate({question,history,callTimeline:history.slice(),callContext,hybrid:true,language:'zh',
-      alive:()=>true,subscriptionPhone,...extra});
+      alive:()=>true,subscriptionPhone,callAvatar:{mode:'reduced',custom:true},...extra});
     assert.equal(r.usage.cached,10);
     if(played)history.push({user:question,assistant:r.out});
     return tasks.at(-1);
   }
   const first=await say('小船叫月桂。');
+  assert.match(first.rules,/Live2D 形象就是你的虚拟身体/);
+  assert.doesNotMatch(first.rules,/银龙|鼓脸|凑近|点头/);
+  assert.doesNotMatch(first.text,/Live2D/);
   for(let i=0;i<8;i++){
     const next=await say('涂第'+i+'层颜色。');
     assert.equal(next.id,first.id);

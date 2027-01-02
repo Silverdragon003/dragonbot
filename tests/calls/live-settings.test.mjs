@@ -9,7 +9,7 @@ import {createDialogue} from '../../apps/server/dialogue.mjs';
 import {openVault} from '../../platform/storage/vault.mjs';
 import {cameraMode,createCalls} from '../../apps/call/live.mjs';
 
-test('legacy routing remains available for opt-in tests while desktop calls use Live across cold starts',async t=>{
+test('desktop calls ignore legacy routing without rewriting it across camera changes and cold starts',async t=>{
   const dir=mkdtempSync(join(tmpdir(),'astra-settings-')),key=randomBytes(32);
   t.after(()=>{
     for(const name of readdirSync(dir))if(/^memory-[a-f0-9]+\.enc$/.test(name))unlinkSync(join(dir,name));
@@ -17,9 +17,9 @@ test('legacy routing remains available for opt-in tests while desktop calls use 
   });
   let api,stats,failed=false;
   const messages=[];
-  function start(owner,allowDeepCalls=true){
+  function start(owner){
     const bot=createDialogue({
-      owner,...(allowDeepCalls?{allowDeepCalls:true}:{}),openStorage:id=>{
+      owner,openStorage:id=>{
         const store=openVault(dir,key,'demo',id);
         return {load:store.load,save:data=>{if(failed)throw Error('disk');store.save(data);}};
       },
@@ -33,6 +33,7 @@ test('legacy routing remains available for opt-in tests while desktop calls use 
     return bot;
   }
   const defaults={callMode:'live',cameraMode:'on'};
+  const old=openVault(dir,key,'demo','first');
   let bot=start('first');
   assert.deepEqual(api.callDefaults(),defaults);
   assert.equal(stats.callMode,'live');assert.equal(stats.cameraMode,'on');
@@ -42,8 +43,12 @@ test('legacy routing remains available for opt-in tests while desktop calls use 
   for(const value of [null,{},1,'ON','video'])assert.equal(cameraMode(value),'off');
   assert.deepEqual(api.callDefaults(),defaults);
   assert.equal(bot.configure('autoRecord','video'),'ok');
-  for(const [callMode,cameraMode] of [['deep','off'],['live','on'],['deep','invite']]){
-    assert.equal(bot.configure('callMode',callMode),'ok');
+  bot.disconnect();
+  old.save({...old.load(),callMode:'deep'});
+  bot=start('first');
+  const callMode='live';
+  for(const cameraMode of ['off','on','invite']){
+    assert.equal(bot.configure('callMode',callMode),'invalid');
     assert.equal(bot.configure('cameraMode',cameraMode),'ok');
     assert.deepEqual(api.callDefaults(),{callMode,cameraMode});
     assert.equal(stats.cameraMode,cameraMode);assert.equal(stats.callMode,callMode);
@@ -55,14 +60,14 @@ test('legacy routing remains available for opt-in tests while desktop calls use 
   }
   // A saved 'deep' choice must neither strand someone on a hidden route
   // nor be rewritten by an unrelated save in the shipping configuration.
-  bot.disconnect();bot=start('first',false);
+  bot.disconnect();bot=start('first');
   assert.deepEqual(api.callDefaults(),{callMode:'live',cameraMode:'invite'});
   assert.equal(stats.callMode,'live');
   assert.equal(bot.configure('callMode','deep'),'invalid');
   assert.equal(bot.configure('inviteMinutes',22),'ok');
   bot.disconnect();bot=start('first');
-  assert.deepEqual(api.callDefaults(),{callMode:'deep',cameraMode:'invite'});
-  bot.disconnect();bot=start('first',false);
+  assert.deepEqual(api.callDefaults(),{callMode:'live',cameraMode:'invite'});
+  assert.equal(old.load().callMode,'deep');
   assert.equal(messages.length,0);
   for(const [content,button] of [['/通话','语音接听'],['/视频通话','开视频接听']]){
     await bot.handle({kind:'c2c',messageId:content,author:{id:'first'},content,replyTarget:{scope:'c2c',targetId:'first',msgId:content}});

@@ -124,7 +124,7 @@ test('未配置风格的旧日语声线继续沿用原语气，清空后不再�
   assert.equal(change(library,cleared,{voiceStyles:menu().presetStyles}).result,'ok');
   assert.equal(workerStyle(library.resolve(id),'ja'),undefined);
 });
-test('大肥鱼保留本机语气开关和采样温度，同名普通录音不继承，清空后移出再恢复仍为空',t=>{
+test('大肥鱼保留本机语气开关和采样温度，同名普通录音不继承，删除不影响同名录音',t=>{
   const {root}=setup(t);
   const library=openReferenceLibrary(root,new Map(),{breezeEmotion:true});
   const stock={name:'大肥鱼',bundled:true,id:'whale',sha256:'a'.repeat(64),language:'zh',ttsModels:{zh:'breeze'},refText};
@@ -138,8 +138,9 @@ test('大肥鱼保留本机语气开关和采样温度，同名普通录音不�
   assert.equal(change(library,stock,{name:'鲸鲸',voiceStyles:whale.voiceStyles},shared).result,'ok');
   assert.equal(library.resolve(stock.id,stock).voiceStyles,undefined);
   assert.equal(change(library,stock,{name:'鲸鲸',voiceStyles:{zh:{}}},shared).result,'ok');
-  for(const operation of ['remove','restore'])assert.equal(change(library,stock,{operation},shared).result,'ok');
   assert.equal(workerStyle(openReferenceLibrary(root).resolve(stock.id,stock),'zh').prompt,'');
+  assert.equal(change(library,stock,{operation:'remove'},shared).result,'ok');
+  assert.deepEqual(openReferenceLibrary(root).menu(shared).voices.map(v=>v.id),['another']);
 });
 test('校验风格语种、情绪、提示词与温度，无效设置不写入声线库',t=>{
   const {put,library}=setup(t);
@@ -167,13 +168,14 @@ test('旧声线库保留原流式标记供迁移，读取或更新标记无需�
   const enabled=()=>peer.menu(shared).voices.map(v=>v.breezeStreaming!==false);
   assert.deepEqual(enabled(),[true,false]);
   assert.equal(change(library,stock,{ttsModels:stock.ttsModels,refText,breezeStreaming:false},shared).result,'ok');
-  for(const operation of ['remove','restore'])assert.equal(change(library,stock,{operation},shared).result,'ok');
   assert.deepEqual(enabled(),[false,false]);
   assert.equal(change(peer,peer.resolve(id),{breezeStreaming:true},shared).result,'ok');
   assert.deepEqual(enabled(),[false,true]);
   assert.deepEqual(changedRoutes([initial],[library.resolve(id)]),[]);
   assert.equal(change(peer,stock,{ttsModels:{zh:'voxcpm'}},shared).result,'ok');
   assert.equal(openReferenceLibrary(root).resolve('whale',stock).breezeStreaming,undefined);
+  assert.equal(change(library,stock,{operation:'remove'},shared).result,'ok');
+  assert.deepEqual(enabled(),[true]);
 });
 test('一份 WAV 两套路由，重启、改名、仅改模型和缩窄语言不改动参考音',t=>{
   const {put,root,source,file}=setup(t);
@@ -202,7 +204,7 @@ test('一份 WAV 两套路由，重启、改名、仅改模型和缩窄语言不
   assert.deepEqual(readFileSync(file),source);
   assert.deepEqual(readFileSync(ja.file),sanitized);
 });
-test('本机配置及旧声线的覆盖项绑定原音摘要，隐藏和恢复保留模型',t=>{
+test('本机配置及旧声线的覆盖项和删除记录只作用于原音摘要',t=>{
   const {root,library}=setup(t);
   const clip={name:'旧录音',id:'custom',sha256:'a'.repeat(64)};
   const shared=[clip];
@@ -214,11 +216,13 @@ test('本机配置及旧声线的覆盖项绑定原音摘要，隐藏和恢复�
   writeFileSync(config,JSON.stringify({referenceVoices:[{...clip,ttsModels:{ja:'breeze'}}]}));
   assert.ok(readVoicePaths(root).error);
   assert.equal(change(library,clip,{ttsModels:models,refText},shared).result,'ok');
-  for(const operation of ['remove','restore'])assert.equal(change(library,clip,{operation},shared).result,'ok');
   const peer=openReferenceLibrary(root);
   assert.deepEqual(peer.resolve(clip.id,clip).ttsModels,models);
   assert.equal(peer.resolve(clip.id,clip).refText,refText);
   assert.equal(peer.resolve(clip.id,{...clip,sha256:'b'.repeat(64)}).refText,undefined);
+  assert.equal(change(library,clip,{operation:'remove'},shared).result,'ok');
+  assert.equal(peer.resolve(clip.id,clip),null);
+  assert.equal(peer.resolve(clip.id,{...clip,sha256:'b'.repeat(64)}).name,clip.name);
 });
 test('按音频内容建议本地 Breeze 逐字稿，改名和清理元数据不影响匹配，建议文本不进入声线存档',t=>{
   const {root,file}=setup(t),dir=join(root,'references');
@@ -288,7 +292,7 @@ test('实际可用性取决于选中的推理环境，缺文件不擅自切换�
   const route=speechRoute(both,'zh',readVoicePaths(root));
   assert.equal(route.model,'breeze');
   assert.equal(route.home,paths.breezeHome);
-  assert.equal(route.entry,join(projectRoot,'voice/live-breeze.py'));
+  assert.equal(route.entry,join(projectRoot,'providers/tts/runtime/live-breeze.py'));
   assert.equal(speechRoute({ttsModels:{ja:'breeze'},refText},'ja',paths),null);
 });
 test('INT4 只用于中文，编辑两版 Breeze 保留逐字稿、播放方式和日语路由',t=>{
@@ -361,7 +365,7 @@ test('独立 INT4 引擎可单独运行或共用原版 Python，缺权重时不�
   const pick=()=>speechRoute(whale,'zh',linked);
   assert.equal(pick().model,'breeze-int4');
   assert.equal(pick().home,home);
-  assert.equal(pick().entry,join(projectRoot,'voice/live-breeze.py'));
+  assert.equal(pick().entry,join(projectRoot,'providers/tts/runtime/live-breeze.py'));
   assert.equal(pick().exe,join(paths.breezeHome,python));
   assert.equal(speechRoute({...whale,refText:' '},'zh',linked),null);
   assert.equal(speechRoute(whale,'ja',linked),null);

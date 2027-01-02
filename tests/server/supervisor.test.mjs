@@ -60,6 +60,24 @@ test('two independent bridge processes, isolated memory, automatic restart and d
   assert.equal(service.status(second).phase,'running');
   await service.close();
 });
+test('a removed speaker is absent from public status while the next worker report is pending',async t=>{
+  let receive;
+  const service=createSupervisor({...fixture(t),bridge:(_opts,_config,observe)=>{
+    const done=Promise.withResolvers();
+    receive=observe;
+    return {ready:Promise.resolve(),exit:done.promise,end:async()=>done.resolve(),request:async()=>({result:'idle'})};
+  }});
+  t.after(()=>service.close({force:true}));
+  await service.start(first);
+  const voice={id:'oldclip'},other={id:'active'};
+  receive({type:'callMenu',voices:[voice,other]});
+  receive({qqState:'online',calls:0,ttsJa:voice.id,qqVoiceId:voice.id,qqTtsJa:'@call',ttsZh:other.id});
+  assert.equal(service.status(first).stats.ttsJa,voice.id);
+  receive({type:'voiceMenu',voices:[other]});
+  assert.doesNotMatch(JSON.stringify(service.list()),/oldclip/);
+  assert.equal(service.status(first).stats.qqTtsJa,'@call');
+  assert.equal(service.status(first).stats.ttsZh,other.id);
+});
 test('a repeatedly crashing worker is paused, late packets never change the new generation',async t=>{
   const streams=[];
   const service=createSupervisor({...fixture(t),bridge:(opts,config,observe)=>{

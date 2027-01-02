@@ -26,7 +26,7 @@ function setup(local){
   const audio={currentTime:1,state:'running'};
   timing.begin(audio,local,mic,speaker);
   const page={window:env.window,captions:false,subscription:false,muted:false,hybrid:false,liveLocal:false,
-    started:0,transcriptSeq:0,sightJob:null,actor:null,converted:false,remoteLevel:null,mode:()=>'active',
+    started:0,transcriptSeq:0,sight:{job:null},actor:null,converted:false,remoteLevel:null,mode:()=>'active',
     topics:{hear(){},speaking(){},caller(){},tick(){}},caller(){}};
   runInNewContext(eventCode,page);
   return {timing,rows:get('timingList').children,mic,speaker,audio,get,page,

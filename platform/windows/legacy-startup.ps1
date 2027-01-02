@@ -20,7 +20,19 @@ function New-DragonEntry([string]$arguments){
 }
 
 if($request.operation -ceq 'folder'){
+    # Read Explorer's policy during the existing one-time folder lookup.
+    # A failed lookup disables editing, never the backend or its rollback.
     $result=@{directory=[Environment]::GetFolderPath('Startup')}
+    try{
+        $disabled=@(foreach($name in 'DragonBot.lnk','Astra QQ.lnk'){
+            foreach($hive in 'HKEY_CURRENT_USER','HKEY_LOCAL_MACHINE'){
+                $reg=$hive+'\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder'
+                $value=[Microsoft.Win32.Registry]::GetValue($reg,$name,$null)
+                if($value -and $value[0] -in @(3,7)){$name;break}
+            }
+        })
+        $result.disabled=$disabled
+    }catch{}
 }else{
     # Load only our own packaged Unicode IShellLinkW implementation. Never
     # execute scripts from the user-selected old installation or follow a link.

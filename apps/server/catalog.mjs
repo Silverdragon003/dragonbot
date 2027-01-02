@@ -60,7 +60,11 @@ function projection(source,value,key){
   if(!Array.isArray(entries))throw fault('format');
   const safe=v=>modelId(v)&&(!key||!v.includes(key));
   const models=[];
-  for(const entry of entries){
+  // The OpenAI helper already sorts general chat models first. Count only
+  // entries that actually pass the projection, without exposing raw metadata.
+  const grouped=source==='api'&&Number.isSafeInteger(value.chatCount)&&value.chatCount>=0&&value.chatCount<=entries.length;
+  let chatCount=0;
+  for(const [index,entry] of entries.entries()){
     const id=typeof entry==='string'?entry:entry?.id;
     if(!safe(id))continue;
     const label=entry?.label;
@@ -69,10 +73,11 @@ function projection(source,value,key){
     for(const f of ['isDefault','images'])if(typeof entry[f]==='boolean')item[f]=entry[f];
     for(const f of ['window','maxWindow'])if(validWindow(entry[f]))item[f]=entry[f];
     if(Array.isArray(entry.efforts))item.efforts=subscriptionEfforts.filter(e=>entry.efforts.includes(e));
+    if(grouped&&index<value.chatCount)chatCount++;
     models.push(item);
   }
   if(!models.length)throw fault('empty');
-  return {source,models,...(source==='subscription'?{
+  return {source,models,...(grouped?{chatCount}:{}),...(source==='subscription'?{
     realtime:value.realtime===true,defaultModel:safe(value.defaultModel)?value.defaultModel:''
   }:{})};
 }

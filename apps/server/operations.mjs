@@ -79,5 +79,17 @@ export function createOperations({now=Date.now}={}){
     await Promise.allSettled([...active]);
     byId.clear();index.clear();
   }
-  return {start,get,close,busy:()=>active.size>0};
+  function busy(target){
+    if(target===undefined)return active.size>0;
+    for(const row of byId.values())if(row.target===target&&row.status==='running')return true;
+    return false;
+  }
+  // Discard cached operation results (including memory exports) when the
+  // companion leaves the roster. The caller first waits for an idle worker.
+  function forget(target){
+    for(const [id,row] of byId)if(row.target===target){
+      size-=row.bytes??0;byId.delete(id);index.delete(row.key);
+    }
+  }
+  return {start,get,close,busy,forget};
 }

@@ -118,9 +118,29 @@ function subscribe(req,res,row){
   else for(const item of row.history)if(item.seq>cursor)send(res,item.text);
 }
 
-export function createManagementHttp({request,assets=new Map(),events,remote,now=Date.now}){
+export function createManagementHttp({request,assets=new Map(),events,remote,portrait,now=Date.now}){
   let site=remoteSite(remote),address,closed=false,starting,unsubscribe,heartbeat,closing;
   const phone=!!site,auth=createSessions({remote:phone,now});
+  // A preview serves only the current model, on a short-lived, separate origin.
+  // Tie its lifetime to the authenticated local panel, including slow opens.
+  const previews=new WeakMap();
+  async function showPortrait(row,id,signal){
+    previews.get(row)?.();
+    let stage,ended=false;
+    const close=()=>{
+      ended=true;
+      stage?.close();
+      row.controller.signal.removeEventListener('abort',close);
+      if(previews.get(row)===close)previews.delete(row);
+    };
+    previews.set(row,close);
+    row.controller.signal.addEventListener('abort',close,{once:true});
+    try{
+      stage=await portrait(id,site.origin);
+      if(!stage||ended||signal.aborted){close();return null;}
+      return stage.url;
+    }catch(error){close();throw error;}
+  }
   async function handle(req,res){
     for(const [name,value] of Object.entries(headers))res.setHeader(name,value);
     requireHttp(!closed&&address,'unavailable',503);
@@ -128,6 +148,7 @@ export function createManagementHttp({request,assets=new Map(),events,remote,now
     if(!path.startsWith('/v1/')){
       const asset=method==='GET'&&assets.get(path);
       requireHttp(asset,'missing',404);
+      if(path==='/'&&!phone&&portrait)res.setHeader('Content-Security-Policy',policy+'; frame-src http://127.0.0.1:*/portrait');
       res.setHeader('Content-Type',asset.type);res.end(asset.bytes);return;
     }
     if(path==='/v1/session'&&method==='POST'){
@@ -175,6 +196,15 @@ export function createManagementHttp({request,assets=new Map(),events,remote,now
       const limit=phone?limits.phone:command?limits.voice:limits.body;
       const body=method==='GET'?{}:await jsonBody(req,limit);
       if(signal.aborted||auth.lookup(h.cookie)!==row)return;
+      const preview=/^\/v1\/companions\/([^/]+)\/portrait$/.exec(path);
+      if(preview){
+        requireHttp(!phone&&portrait&&profileId(preview[1]),'missing',404);
+        requireHttp(method==='POST','method',405);
+        requireHttp(!query.size&&!Object.keys(body).length&&!match);
+        const url=await showPortrait(row,preview[1],signal);
+        if(!signal.aborted&&auth.lookup(h.cookie)===row)json(res,{url});
+        return;
+      }
       const session={id:row.id,remote:phone,grants:row.grants};
       const result=await request({method,path,query,match,body,session,signal});
       if(signal.aborted||auth.lookup(h.cookie)!==row)return;

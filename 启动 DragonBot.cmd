@@ -2,7 +2,9 @@
 setlocal DisableDelayedExpansion
 set "NODE_OPTIONS="
 set "NODE_PATH="
-set "ASTRA_QQ_DIR=%~dp0desktop"
-set "ASTRA_QQ_BACKGROUND="
-if /i "%~1"=="--background" set "ASTRA_QQ_BACKGROUND=yes"
-start "" /min "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -STA -WindowStyle Hidden -Command "try { & ([ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path $env:ASTRA_QQ_DIR 'panel.ps1')))) } catch {Add-Type -AssemblyName PresentationFramework; [void][Windows.MessageBox]::Show('Could not open DragonBot. Please keep the launcher beside the desktop folder.','DragonBot')}"
+set "DRAGONBOT_ROOT=%~dp0"
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -Command "try { & ([ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path $env:DRAGONBOT_ROOT 'scripts\start.ps1')))) } catch { Write-Host $_.Exception.Message -ForegroundColor Red; exit 1 }"
+if errorlevel 1 (
+  pause
+  exit /b 1
+)

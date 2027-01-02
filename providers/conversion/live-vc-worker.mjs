@@ -10,7 +10,7 @@ import {executableFile,voicePython} from '../../platform/paths.mjs';
 // Use the user's existing local RVC distribution. Its WebUI and audio
 // devices are independent of this call-scoped inference process.
 const home=voicePaths.rvcHome||'';
-const runner=fileURLToPath(new URL('../../voice/live-vc.py',import.meta.url));
+const runner=fileURLToPath(new URL('./live-vc.py',import.meta.url));
 const sources=['infer/rtrvc.py','infer/hubert.py','infer/rmvpe.py','tools/cuda_graph.py'];
 const assets=['assets/hubert_base/config.json','assets/hubert_base/pytorch_model.bin','assets/rmvpe/rmvpe.pt'];
 const required=[runner,...[...sources,...assets].map(f=>join(home,f))];

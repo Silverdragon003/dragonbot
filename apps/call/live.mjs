@@ -62,6 +62,7 @@ const files=new Map([
   ['/pet.js',['client/live-pet.js','text/javascript; charset=utf-8']],
   ['/devices.js',['client/live-devices.js','text/javascript; charset=utf-8']],
   ['/captions.js',['client/live-captions.js','text/javascript; charset=utf-8']],
+  ['/sight.js',['client/live-sight.js','text/javascript; charset=utf-8']],
   ['/preview.js',['client/live-preview.js','text/javascript; charset=utf-8']],
   ['/avatar.js',['client/live-avatar.js','text/javascript; charset=utf-8']],
   ['/avatar-options.js',['../../sdk/avatar-options.js','text/javascript; charset=utf-8']],
@@ -125,7 +126,7 @@ export function validOffer(sdp){
 const localLanguages=new Map([['ja','ja'],['zh','zh'],['hybrid','ja'],['live-ja','ja'],['hybrid-zh','zh'],['live-zh','zh']]);
 
 export const recordingMode=value=>value==='audio'||value==='video'?value:'off';
-export const callMode=value=>value==='deep'?'deep':'live';
+const callMode=value=>value==='deep'?'deep':'live';
 export const cameraMode=value=>value===undefined||value==='on'?'on':value==='invite'?'invite':'off';
 export const cameraOn=(mode,video)=>mode==='on'||(mode==='invite'&&video===true);
 
@@ -509,6 +510,12 @@ export function createCalls({key,subscription=false,readContext,callDefaults=()=
       }
       const sight=localAsr?subscriptionSight({append:async()=>{},describe,signal:c.abort.signal,now,sightTiming:c.sightTiming}):null;
       const subscriptionPhone=localAsr&&subscription?createPhoneSession(c.abort.signal):null;
+      // The replying model needs to know the avatar is visible even when a
+      // separate model selects its motions. Keep the bindings out of dialogue.
+      const speechContext={
+        ...(avatarMode?{callAvatar:{mode:avatarMode,custom:customAvatar}}:{}),
+        ...(subscriptionPhone?{subscriptionPhone}:{})
+      };
       if(language){
         if(converted){
           c.vcPub=data.pub;
@@ -518,7 +525,7 @@ export function createCalls({key,subscription=false,readContext,callDefaults=()=
           preferences:{audioStreaming:c.audioStreaming,modelStreaming:c.modelStreaming},
           client:data,signal:c.abort.signal,remember,reactions,faces:c.faces,duration:c.duration,
           translate:translateCaption,topics:c.topics,context,sight,resetThread:subscriptionPhone?.reset,
-          delegate:subscriptionPhone?args=>delegate({...args,subscriptionPhone}):delegate
+          delegate:args=>delegate({...args,...speechContext})
         },{audio:{usePcm},textSession:makeConversation,transcriptSession:liveConversation});
       }
       const receipt=c.receipt=receipts.open(context,remember);

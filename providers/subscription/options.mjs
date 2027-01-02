@@ -4,9 +4,8 @@ import {join} from 'node:path';
 
 // The app-server advertises effort choices. Some versions expose window
 // sizes only in the local model catalog. Never open auth.json or config.toml.
-export const subscriptionEfforts=['none','minimal','low','medium','high','xhigh','max','ultra','persistent'];
-export const apiEfforts=['','none','minimal','low','medium','high','xhigh','max'];
-export const validWindow=n=>Number.isSafeInteger(n)&&n>=8192&&n<=2_000_000;
+import {subscriptionEfforts,validWindow} from '../../sdk/model-routes.mjs';
+export {apiEfforts,subscriptionEfforts,validWindow} from '../../sdk/model-routes.mjs';
 export function readModelCatalog(file=join(homedir(),'.codex','models_cache.json')){
   const result=new Map();
   try{

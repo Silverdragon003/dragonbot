@@ -2,7 +2,8 @@ import {createHash} from 'node:crypto';
 import {createReadStream, existsSync} from 'node:fs';
 import {delimiter,join} from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {blueWhale, ffmpegSha256, modelRoot, localRoot, projectRoot, portableRoot, tunnelExe, tunnelSha256} from '../platform/paths.mjs';
+import {blueWhale, ffmpegSha256, modelRoot, localRoot, projectRoot, tunnelExe, tunnelSha256} from '../platform/paths.mjs';
+import {electronReady, supportedNode, webReady} from './setup/desktop.mjs';
 import {voicePaths, referenceCatalog} from '../providers/tts/voice-paths.mjs';
 import {canSpeak,hasModel,hasEngine} from '../providers/tts/live-speech.mjs';
 import {asrAvailable,qwenAsr} from '../providers/asr/local-asr.mjs';
@@ -27,31 +28,35 @@ async function matches(file, expected) {
   }
 }
 console.log('只检查本机文件和运行环境。不会登录账号、打开摄像头或调用外部 API。');
-report('Windows x64 桌面环境', process.platform === 'win32' && process.arch === 'x64', '桌面程序依赖 Windows PowerShell 和 WPF', true);
-report('Node.js ' + process.version, Number(process.versions.node.split('.')[0]) >= 22, '请使用 Node.js 22 或更新版本', true);
+report('Node.js ' + process.version, supportedNode(), '请使用 Node.js 22.13 或更新版本', true);
+const windows=process.platform==='win32'&&process.arch==='x64';
+const basic='运行安装环境.cmd，选择 0 安装 3.0 基础环境';
+report('Web 管理页', webReady(join(projectRoot,'apps','web')), windows?basic:'运行 npm ci --prefix apps/web --ignore-scripts 和 node apps/web/build.mjs', true);
+report('Electron 桌面端', electronReady(join(projectRoot,'apps','desktop'),process.platform),
+  windows?basic:'如需桌面端，运行 npm ci --prefix apps/desktop --ignore-scripts 和 npm run runtime --prefix apps/desktop', windows);
 for (const name of ['@tencent-connect/qqbot-nodejs', '@tencent-connect/qqbot-connector', 'qrcode-terminal/vendor/QRCode/index.js', 'ws', 'fflate', 'silk-wasm']) {
   let ok = false;
   try { ok = existsSync(new URL(import.meta.resolve(name))); } catch {}
-  report(name, ok, '请运行 npm ci --ignore-scripts', true);
+  report(name, ok, windows?basic:'请运行 npm ci --ignore-scripts', true);
 }
 // Importing the agents also catches incomplete transitive dependencies.
 for (const [name, agent] of [['undici', 'ProxyAgent'], ['https-proxy-agent', 'HttpsProxyAgent']]) {
   let ok = false;
   try { ok = typeof (await import(name))[agent] === 'function'; } catch {}
-  report(name, ok, '请重新运行安装环境.cmd，选 0 补齐基础依赖', true);
+  report(name, ok, windows?basic:'请运行 npm ci --ignore-scripts', true);
 }
-for (const name of ['desktop/shortcuts.ps1', 'desktop/panel.ps1', 'desktop/panel.xaml', 'desktop/memory-editor.ps1',
-                    'desktop/subscription-proxy.ps1', 'providers/subscription/proxy.mjs', 'providers/subscription/proxy-settings.mjs', 'providers/subscription/proxy-check.mjs', 'providers/subscription/network.mjs',
-                    'desktop/companions.ps1', 'desktop/companion-editor.ps1', 'desktop/imports.ps1', 'desktop/call-center.ps1', 'apps/server/companion-tools.mjs', 'providers/profile.mjs', 'providers/llm/provider.mjs',
-                    'desktop/native-voice.ps1', 'providers/realtime/native-preview.mjs', 'providers/realtime/native-studio.mjs', 'providers/realtime/native-voice.mjs',
-                    'scripts/update.ps1', 'scripts/update.mjs', 'scripts/update/archive.mjs', 'scripts/update/git.mjs', 'scripts/update/github.mjs',
+for (const name of ['scripts/dragonbot.mjs', 'scripts/desktop.mjs', 'scripts/start.ps1', 'platform/windows/shortcuts.ps1', 'apps/desktop/main.mjs', 'apps/desktop/launcher.mjs',
+                    'apps/server/host.mjs', 'apps/server/portal.mjs', 'apps/server/management.mjs', 'apps/server/desktop.mjs',
+                    'providers/subscription/proxy.mjs', 'providers/subscription/proxy-settings.mjs', 'providers/subscription/proxy-check.mjs', 'providers/subscription/network.mjs',
+                    'apps/server/companion-tools.mjs', 'providers/profile.mjs', 'providers/llm/provider.mjs',
+                    'providers/realtime/native-preview.mjs', 'providers/realtime/native-studio.mjs', 'providers/realtime/native-voice.mjs',
                     'apps/server/bridge.mjs', 'platform/imports.mjs', 'platform/storage/import.mjs', 'providers/tts/voice-import.mjs',
                     'apps/server/speech-host.mjs', 'providers/tts/speech-ipc.mjs', 'providers/tts/speech-pool.mjs',
-                    'providers/tts/voice-styles.mjs', 'voice/style-presets.json',
+                    'providers/tts/voice-styles.mjs', 'providers/tts/runtime/style-presets.json',
                     'platform/storage/editor.mjs', 'core/memory/export.mjs', 'apps/call/client/live.html',
                     'apps/call/studio/preview.html', 'apps/call/studio/preview.css', 'apps/call/studio/preview.js',
-                    'prompts/人格设定.md', 'prompts/语音人格.md', 'prompts/大肥鱼.md', 'prompts/大肥鱼语音.md',
-                    'skills/astra-call/SKILL.md', 'assets/astra.ico']) {
+                    'presets/astra/personality.md', 'presets/astra/voice.md', 'presets/whale/personality.md', 'presets/whale/voice.md',
+                    'providers/llm/call-skill.md', 'assets/astra.ico']) {
   report(name, existsSync(join(projectRoot, name)), '请检查源码是否完整', true);
 }
 
@@ -67,10 +72,6 @@ report('FFmpeg',(process.env.PATH??'').split(delimiter).some(dir=>dir&&existsSyn
   await matches(join(localRoot,'bin','ffmpeg.exe'),ffmpegSha256),
   '可运行安装环境.cmd 选 FFmpeg，未安装时本机语音可使用 WAV');
 report('个人插画', existsSync(join(localRoot, 'assets', 'astra-ns.jpg')), '未配置时使用默认界面');
-const previewDir=join(portableRoot?localRoot:join(process.env.LOCALAPPDATA??'','AstraQQ'),'components','webview2','1.0.4443.33');
-const previewFiles=['Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.Wpf.dll','WebView2Loader.dll'];
-report('通话中心动态预览组件',!!(portableRoot||process.env.LOCALAPPDATA)&&previewFiles.every(name=>existsSync(join(previewDir,name))),
-  '可运行 npm run setup:preview，未安装时显示静态头像');
 const dragon=loadAvatar();
 const renderers=avatarRuntimes();
 report('LangCore 渲染组件',renderers.has('/dragon-runtime.js'),'安装方式见 docs/可选组件.md');

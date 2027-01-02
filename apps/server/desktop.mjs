@@ -1,3 +1,4 @@
+import {wakeName} from '../../providers/presets.mjs';
 import {createHash,randomBytes} from 'node:crypto';
 import {lstatSync,readFileSync,renameSync,unlinkSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -33,7 +34,7 @@ const revision=(id,options)=>createHash('sha256').update(JSON.stringify([id,opti
 // Keep desktop/desktop-pet.ps1 and pet-captions.ps1 defaults, including
 // the distinction between auto-width and a user-resized caption.
 function fromDisk(profile,row={}){
-  const name=profile.name==='Astra'?'银龙':profile.name.replace(/[\s\p{P}]/gu,'');
+  const name=wakeName(profile);
   const options={show:false,listen:false,word:'你好'+(/^[\p{L}\p{N}]{1,18}$/u.test(name)&&name.length<=18?name:'小伙伴'),
     top:true,portrait:false,x:null,y:null,size:336,opacity:100,captionAutoHide:true,
     captionWidth:null,captionSize:22,captionLines:2,captionShade:70,captionScreen:null,captionX:null,captionY:null};

@@ -2,10 +2,21 @@
 import assert from 'node:assert/strict';
 import {timingVoice} from './call-timing-fixture.mjs';
 import {randomBytes} from 'node:crypto';
-import {mkdirSync} from 'node:fs';
+import {copyFileSync,mkdirSync,writeFileSync} from 'node:fs';
+import {projectRoot,silverDragon,blueWhale} from '../platform/paths.mjs';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 
+// Exercise the reference player without installing or starting either synthesizer.
+export function stageReferences(local){
+  const folder=join(local,'tts','references');
+  mkdirSync(folder,{recursive:true});
+  for(const clip of [silverDragon,blueWhale])copyFileSync(join(projectRoot,clip.asset),join(folder,clip.asset.split('/').at(-1)));
+  writeFileSync(join(local,'config.json'),JSON.stringify({
+    referenceSha256:silverDragon.sha256,referenceVoices:[
+      {id:'whale',name:'大肥鱼',language:'zh',sha256:blueWhale.sha256,ttsModels:{zh:'breeze-int4'},refText:blueWhale.refText}
+    ]}),{flag:'wx'});
+}
 const first='astra',second='b'.repeat(32);
 const question='这次我们去哪里玩？',answer='一起去海边看灯塔吧。';
 function silence(){

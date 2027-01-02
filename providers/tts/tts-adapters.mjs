@@ -25,7 +25,7 @@ export function breezeDirectory(paths,local,int4=false){
   return int4?paths.breezeInt4Home??breezeFolder(paths,local,'BreezeTTS-2-INT4'):
     paths.breezeHome??breezeFolder(paths,local,'BreezeTTS-2');
 }
-const entry=name=>fileURLToPath(new URL('../../voice/live-'+name+'.py',import.meta.url));
+const entry=name=>fileURLToPath(new URL('./runtime/live-'+name+'.py',import.meta.url));
 function hasData(path){
   try{
     const file=statSync(path);

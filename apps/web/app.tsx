@@ -15,7 +15,7 @@ import './app.css';
 
 const sections:Record<Tab,[string,LucideIcon]>={
   home:['概览',House],profile:['伙伴管理',UsersRound],memory:['记忆',BookHeart],usage:['用量统计',ChartNoAxesColumn],
-  preferences:['偏好设置',Settings2],call:['通话中心',Phone],qq:['QQ 连接',MessageCircle],bili:['B 站',TvMinimal],
+  preferences:['偏好设置',Settings2],call:['通话中心',Phone],qq:['QQ',MessageCircle],bili:['B 站',TvMinimal],
   components:['本地组件',Component],devices:['已配对设备',Smartphone],desktop:['桌宠',Cat]
 };
 let token=location.hash.slice(1);
@@ -148,9 +148,10 @@ function Dashboard({me}:{me:Session}){
   }
   const link=invitationLink(connection);
   const s=current.state;
-  const pages={home:<Home/>,profile:<ProfilePanel/>,memory:<MemoryPanel/>,usage:<Usage/>,preferences:<SettingsPanel view="preferences"/>,
-    call:<SettingsPanel view="call"/>,components:<SettingsPanel view="components"/>,bili:<SettingsPanel view="bili"/>,
-    qq:<QQPanel/>,devices:<DevicesPanel/>,desktop:<DesktopPanel/>};
+  const pages={home:<Home/>,profile:<ProfilePanel/>,memory:<MemoryPanel/>,usage:<Usage/>,
+    preferences:<SettingsPanel view="preferences"/>,
+    call:<SettingsPanel view="call" dialing={connection?.id===current.id&&connection.phase==='opening'}/>,components:<SettingsPanel view="components"/>,bili:<SettingsPanel view="bili"/>,
+    qq:!me.remote&&<><QQPanel/><SettingsPanel view="qq"/></>,devices:<DevicesPanel/>,desktop:<DesktopPanel/>};
   const nav=(items:Tab[])=>items.map(item=>{
     const [label,Icon]=sections[item];
     return <button className={'navitem '+(item===tab?'active':'')} aria-current={item===tab?'page':undefined} key={item} onClick={()=>navigate(item)}>

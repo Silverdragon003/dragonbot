@@ -11,7 +11,7 @@ import {checkPath} from '../../scripts/source.mjs';
 const read=file=>readFileSync(join(projectRoot,file));
 const source=new Map(JSON.parse(read('scripts/source-files.json')).map(path=>[path,read(path)]));
 const assets=new Map(['index.html','app.js','app.css','icon.ico'].map(name=>[name,Buffer.from('fresh '+name)]));
-for(const path of ['local/prompts/private.md','credentials.json','.env','user-data/notes','apps/web/dist/app.js','desktop/panel.ps1'])
+for(const path of ['local/prompts/private.md','credentials.json','.env','user-data/notes','apps/web/dist/app.js','desktop/panel.ps1','src/bridge.mjs','web/tools/repair.html'])
   source.set(path,Buffer.from('unreviewed'));
 for(const kind of ['server','desktop','container'])test('allowlisted '+kind+' preview has independent startup, manifest and web payload',()=>{
   const files=payload(kind,source,assets);
@@ -36,10 +36,10 @@ for(const kind of ['server','desktop','container'])test('allowlisted '+kind+' pr
   assert.equal(pkg.version,lock.packages[''].version);
   assert.deepEqual(pkg.dependencies,JSON.parse(source.get('package.json')).dependencies);
   assert.equal(pkg.scripts.start,kind==='desktop'?'node scripts/desktop.mjs':'node scripts/dragonbot.mjs start');
-  for(const file of ['apps/server/bridge.mjs','apps/server/speech-host.mjs','apps/call/client/live.html','apps/web/dist/app.js','scripts/dragonbot.mjs'])
+  for(const file of ['apps/server/bridge.mjs','apps/server/speech-host.mjs','apps/call/client/live.html','apps/call/tools/repair.html','apps/web/dist/app.js','scripts/dragonbot.mjs'])
     assert(files.has(file),file);
   assert.equal(files.has('apps/desktop/package-lock.json'),kind==='desktop');
-  assert.equal(files.has('desktop/shortcuts.ps1'),kind!=='container');
+  assert.equal(files.has('platform/windows/shortcuts.ps1'),kind!=='container');
   assert.equal(files.has('apps/web/node_modules'),false);
   assert.equal(files.has('apps/web/app.tsx'),false);
   if(kind==='container')assert(![...files.keys()].some(path=>path.endsWith('.ps1')||path.startsWith('desktop/')));

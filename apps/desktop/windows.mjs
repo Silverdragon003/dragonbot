@@ -38,7 +38,7 @@ function guardDownload(session,win,wc,url,role,hidden){
 // A separate, memory-only partition is essential. The desktop call server
 // and every ephemeral local service have the same cookie host (127.0.0.1).
 export function isolatedWindow(electron,{role,url,options={},hidden=false,wake=false,appearance={},allow=()=>false,
-  popup=()=>{},preventLoss=false,icon}){
+  popup=()=>{},preventLoss=false,icon,consent}){
   const target=windowUrl(role,url);
   const panel=role==='panel',call=role==='call'||role==='pet';
   const session=electron.session.fromPartition('dragon-'+randomUUID(),{cache:false});
@@ -61,7 +61,12 @@ export function isolatedWindow(electron,{role,url,options={},hidden=false,wake=f
     if(panel&&mediaLink(link)&&fromWindow(win,target,{sender:wc,senderFrame:wc.mainFrame}))popup(link);
     return {action:'deny'};
   });
-  for(const name of ['will-attach-webview','will-navigate','will-frame-navigate','will-redirect'])wc.on(name,cancel);
+  for(const name of ['will-attach-webview','will-navigate','will-redirect'])wc.on(name,cancel);
+  wc.on('will-frame-navigate',event=>{
+    if(panel&&event.isMainFrame===false&&event.initiator===wc.mainFrame&&
+      /^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/portrait#[a-f0-9]{48}$/.test(event.url))return;
+    cancel(event);
+  });
   // Do not expose page tokens in a URL bar, a native menu or a page title.
   if(role!=='idle')win.on('page-title-updated',cancel);
   wc.on('before-input-event',(event,key)=>{
@@ -74,7 +79,8 @@ export function isolatedWindow(electron,{role,url,options={},hidden=false,wake=f
     })===1)e.preventDefault();
   });
   guardDownload(session,win,wc,target,role,hidden);
-  const dispose=call?secureMedia({electron,window:win,origin:new URL(target).origin,allow,wake,hidden}):undefined;
+  const dispose=call?secureMedia({electron,window:win,origin:new URL(target).origin,allow,wake,hidden,
+    pet:role==='pet',consent}):undefined;
   wc.once('render-process-gone',()=>{if(!win.isDestroyed())win.destroy();});
   win.once('closed',()=>{
     dispose?.();

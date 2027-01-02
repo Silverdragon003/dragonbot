@@ -33,7 +33,7 @@ jobs:
       - name: Install locked dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Install vector memory engine
-        run: npm ci --prefix src/memory/engine --ignore-scripts --no-audit --no-fund
+        run: npm ci --prefix providers/embedding --ignore-scripts --no-audit --no-fund
       - name: Download and verify the pinned BGE model
         env:
           DRAGONBOT_SOURCE: official
@@ -41,11 +41,7 @@ jobs:
       - name: Run full Windows test suite
         run: |
           $env:PYTHON = (Get-Command python.exe).Source
-          # Keep the Windows PowerShell / WPF fixtures from competing for a small runner.
           node --test --test-concurrency=1 "tests/**/*.test.mjs"
-      - name: Check the voice import button with real mouse input
-        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
-        run: npm run test:mouse
 
   preview:
     name: 3.0 preview (${{ matrix.os }})

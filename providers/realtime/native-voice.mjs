@@ -21,6 +21,10 @@ export const stockCatalog=Object.freeze([
   ...'Alloy Ash Ballad Cedar Coral Echo Sage Shimmer Verse'.split(' ').map(name=>entry(name,'通用'))
 ]);
 export const stock=Object.freeze(Object.fromEntries(stockCatalog.map(({key,name})=>[key,name])));
+// Optional designs from older installations are selectable only when the
+// corresponding local metadata exists. They use the same request as new designs.
+export const localNames=Object.freeze({sugar:'星糖',frost:'霜羽',silver:'银月'});
+export const knownVoice=id=>typeof id==='string'&&(Object.hasOwn(stock,id)||Object.hasOwn(localNames,id));
 export const tuningDefaults=Object.freeze({gain:0,eagerness:'medium',pace:0,pitch:0,tone:'auto',style:''});
 const tones=Object.freeze({auto:'',soft:'温柔轻声，气息放松',bright:'明快、有活力，略带笑意',
   calm:'沉稳从容，语调平缓',clear:'清晰利落，吐字干净',warm:'亲切温暖，像和熟悉的朋友聊天'});
@@ -47,8 +51,7 @@ export function voiceDirection(tuning){
 // auditions. Omit defaults for unchanged profiles. Pace and pitch are prompts,
 // not Realtime parameters or an RVC pitch shift.
 export function nativeOutput(context){
-  const {nativeVoice,designed,silver,sugar,frost}=context;
-  const chosen=designed||sugar||frost||silver;
+  const {nativeVoice,designed:chosen}=context;
   const voice=typeof nativeVoice==='string'&&Object.hasOwn(stock,nativeVoice)?nativeVoice:chosen?{id:chosen.id}:'marin';
   const {gain,eagerness}=parseTuning(context.nativeTuning)??tuningDefaults;
   return {audio:{output:{voice,...(gain?{gain_db:gain}:{})}},

@@ -54,7 +54,7 @@ export function createBiliPlugin({service,model,io,exa,open,notify,now}){
 
 // Bound at startup. The plugin sees a model callback, not the API key,
 // dialogue, personal prompt or conversation. Public work cannot read history.
-export function registerBili({request,legacy,privateInstructions,context,...services}){
-  const infer=createBiliModel({request,legacy,privateInstructions});
+export function registerBili({request,publicBio,privateInstructions,context,...services}){
+  const infer=createBiliModel({request,publicBio,privateInstructions});
   return createBiliPlugin({...services,model:(job,{signal}={})=>infer(job,{signal,context})});
 }

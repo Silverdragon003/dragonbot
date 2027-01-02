@@ -1,3 +1,4 @@
+import {astra} from '../../providers/presets.mjs';
 // Offline regression suite. A fake transport handles every read and write.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
@@ -390,7 +391,7 @@ test('background public comments never inherit QQ text, the owner identity or pr
     inputs.push(JSON.parse(o.body));
     return Response.json({status:'completed',output:[{type:'message',content:[{text:JSON.stringify({out:'看彩虹啊',note:'颜色排序'})}]}]});
   });
-  const biliModel=createBiliModel({legacy:true,request:(body,opts)=>request('offline',body,opts)});
+  const biliModel=createBiliModel({publicBio:astra.publicBio,request:(body,opts)=>request('offline',body,opts)});
   const v={title:'彩虹',comments:[],caption:'书架',shots:[],up:'路人甲',duration:40};
   for(const mode of ['choose','comment','reply']){
     await biliModel({mode,video:v,choices:[v],message:'书架好看',question:'PRIVATE_QUESTION'},{context:[{user:'PRIVATE_USER',assistant:'PRIVATE_BOT'}]});

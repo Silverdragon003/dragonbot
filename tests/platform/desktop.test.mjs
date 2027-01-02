@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {desktopPolicy,canRegisterLogin} from '../../platform/runtime/desktop.mjs';
 import {platformReport} from '../../platform/runtime/report.mjs';
 
-test('desktop and server agree about login support on every target and never opt in a legacy installation',()=>{
+test('desktop and server agree about Windows login controls for independent and migrated profiles',()=>{
   for(const platform of ['win32','darwin','linux','other','__proto__']){
     const policy=desktopPolicy(platform);
     assert.ok(Object.isFrozen(policy));
@@ -12,7 +12,7 @@ test('desktop and server agree about login support on every target and never opt
       assert.equal(report.system,policy.system);
       assert.equal(report.desktop,policy.status);
       assert.equal(report.login==='desktop',canRegisterLogin(kind,platform));
-      assert.equal(canRegisterLogin(kind,platform),platform==='win32'&&kind==='separate');
+      assert.equal(canRegisterLogin(kind,platform),platform==='win32');
     }
   }
 });

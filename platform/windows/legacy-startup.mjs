@@ -1,23 +1,16 @@
 import {spawnSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
-import {lstatSync,mkdirSync,readFileSync,realpathSync,renameSync,unlinkSync,writeFileSync} from 'node:fs';
-import {basename,dirname,join,relative,resolve} from 'node:path';
+import {mkdirSync,realpathSync,renameSync,unlinkSync,writeFileSync} from 'node:fs';
+import {basename,dirname,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {bytes,checkBackendLink,cli,current,directory,hash,limit,matches,parkingPrefix,requireSafe,same,startupPaths,stat} from './login.mjs';
 
-const names=['DragonBot.lnk','Astra QQ.lnk'];
-const cli=fileURLToPath(new URL('../../scripts/dragonbot.mjs',import.meta.url));
-const stat=file=>lstatSync(file,{throwIfNoEntry:false});
-const same=(a,b)=>typeof a==='string'&&a.toUpperCase()===b.toUpperCase();
-const limit=256*1024;
-function requireSafe(ok){
-  if(!ok)throw Object.assign(Error('开机入口有冲突，未继续切换。'),{code:'startup-conflict'});
-}
 function shell(request){
   const env={};
   for(const name of ['SystemRoot','windir','SystemDrive','TEMP','TMP','USERPROFILE','APPDATA','LOCALAPPDATA','ProgramData'])
     if(process.env[name])env[name]=process.env[name];
   env.DRAGONBOT_STARTUP=fileURLToPath(new URL('./legacy-startup.ps1',import.meta.url));
-  env.DRAGONBOT_SHORTCUTS=fileURLToPath(new URL('../../desktop/shortcuts.ps1',import.meta.url));
+  env.DRAGONBOT_SHORTCUTS=fileURLToPath(new URL('./shortcuts.ps1',import.meta.url));
   const reply=spawnSync(join(env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe'),
     ['-NoLogo','-NoProfile','-NonInteractive','-Command','& ([ScriptBlock]::Create([IO.File]::ReadAllText($env:DRAGONBOT_STARTUP)))'],
     {env,windowsHide:true,timeout:30000,encoding:'utf8',maxBuffer:2*1024*1024,
@@ -25,31 +18,6 @@ function shell(request){
   requireSafe(reply.status===0);
   return JSON.parse(Buffer.from(reply.stdout.trim(),'base64').toString('utf8'));
 }
-function directory(path,optional=false){
-  requireSafe(typeof path==='string'&&/^[A-Za-z]:[\\/]/.test(path)&&!/[<>:"|?*\x00-\x1f]/.test(path.slice(2)));
-  const full=resolve(path);
-  requireSafe(dirname(full)!==full);
-  for(let dir=full;dir!==dirname(dir);dir=dirname(dir)){
-    const entry=stat(dir);
-    if(optional&&!entry)continue;
-    requireSafe(entry?.isDirectory()&&same(realpathSync.native(dir),dir));
-  }
-  return full;
-}
-function bytes(path,max=limit){
-  const info=stat(path);
-  if(!info)return null;
-  requireSafe(info.isFile()&&info.nlink===1&&info.size>0&&info.size<=max);
-  const data=readFileSync(path);
-  requireSafe(data.length===info.size);
-  return data;
-}
-function current(folder){
-  const entries=names.map(name=>({name,data:bytes(join(folder,name))})).filter(x=>x.data);
-  requireSafe(entries.length<=1);
-  return entries[0]??null;
-}
-const matches=(a,b)=>a===b||!!(a&&b&&a.name===b.name&&a.data.equals(b.data));
 function atomic(file,data,guard){
   const tmp=join(dirname(file),'.dragonbot-'+randomUUID()+'.tmp');
   writeFileSync(tmp,data,{flag:'wx',flush:true,mode:0o600});
@@ -71,36 +39,36 @@ function unpack(value){
 // Called by the local switcher under both ownership locks. Keep the existing
 // name (including Explorer's disabled state) and never create an opt-in.
 // An explicit startupDir is for isolated hosts/tests, never from a client.
-export function createLegacyStartup({root,kind,projectRoot,protection,backupDir,lock,startupDir,env=process.env}){
-  let seen,folder;
+export function createLegacyStartup({root,kind,projectRoot,protection,backupDir,lock,startupDir,env=process.env,detached=false}){
+  let seen,location,verified;
   function apply(operation,online){
     if(kind==='separate')return {state:'absent',online:false};
     requireSafe(process.platform==='win32'&&['standard','portable'].includes(kind));
-    const app=directory(projectRoot),profile=directory(root);
-    const portable=kind==='portable',install=portable?dirname(app):app;
-    const manifest=stat(join(app,'runtime','portable.json'));
-    if(portable)requireSafe(manifest?.isFile()&&same(basename(app),'app')&&same(profile,join(install,'用户数据')));
-    else requireSafe(!manifest&&same(profile,join(directory(env.LOCALAPPDATA),'AstraQQ')));
-    folder??=startupDir??shell({operation:'folder'}).directory;
-    const startup=directory(folder),backup=directory(backupDir,true);
-    for(const path of [profile,startup]){
-      const rel=relative(path,backup);
-      requireSafe(rel==='..'||rel.startsWith('..\\')||/^[A-Z]:/i.test(rel));
-    }
+    location??=startupDir?{directory:startupDir,disabled:[]}:shell({operation:'folder'});
+    requireSafe(!detached||operation==='check');
+    const {app,profile,install,startup,backup,args}=startupPaths({root,kind,projectRoot,env,folder:location.directory,backupDir,detached});
     const file=join(backup,'startup.dpapi');
     const existing=current(startup),sealed=bytes(file,limit*6);
-    if(typeof lock?.legacyStartup==='boolean')requireSafe(!!existing===lock.legacyStartup);
+    if(seen===undefined&&typeof lock?.legacyStartup==='boolean')requireSafe(!!existing===lock.legacyStartup);
     if(seen!==undefined)requireSafe(matches(existing,seen));
-    if(!existing){
-      requireSafe(!sealed);
+    const parked=current(backup,parkingPrefix(sealed));
+    function authorize(link){
+      // For a migrated item, the desktop must preserve exactly the bytes the
+      // owner checked against the protected rollback receipt, even while off.
+      verified={directory:startup,disabled:location.disabled,node:realpathSync.native(process.execPath),args,
+        ...(detached&&{originalApp:app}),
+        ...(sealed&&{receipt:hash(sealed),name:link.name,digest:hash(link.data)})};
+    }
+    if(!existing&&!sealed){
       seen=null;
+      authorize(null);
       return {state:'absent',online:false};
     }
-    const {name,data}=existing,path=join(startup,name);
+    requireSafe(existing||parked);
+    const {name,data}=existing??parked,path=join(startup,name);
     const launcher=join(install,'启动 DragonBot.cmd');
-    requireSafe(stat(launcher)?.isFile());
+    if(!detached)requireSafe(stat(launcher)?.isFile());
     const node=realpathSync.native(process.execPath);
-    const args='"'+cli+'" start --root "'+profile+'" --app "'+app+'"';
     const scope=JSON.stringify([1,kind,profile,app,startup,name]);
     const unchanged=()=>requireSafe(matches(existing,current(directory(startup))));
     let record;
@@ -108,8 +76,29 @@ export function createLegacyStartup({root,kind,projectRoot,protection,backupDir,
       const plain=protection.open(sealed);
       try{record=JSON.parse(plain.toString('utf8'));}finally{plain.fill(0);}
       requireSafe(record?.scope===scope);
+      if(!existing){
+        // Only an explicitly parked, byte-for-byte authenticated variant
+        // counts as off. A missing link alone is still a conflict.
+        requireSafe(data.equals(unpack(record.online))||data.equals(unpack(record.offline)));
+        seen=null;
+        authorize(parked);
+        return {state:'absent',online:false};
+      }
     }else{
       const original=shell({operation:'inspect',file:path});
+      if(matches(existing,parked)){
+        // The user first opted in on 3.0. There was no 2.x link to restore.
+        const enabled=checkBackendLink(node,args,original.target,original.arguments);
+        unchanged();
+        seen=existing;
+        authorize(existing);
+        if(operation!=='restore')return {state:'active',online:enabled};
+        requireSafe(!stat(file)&&matches(parked,current(directory(backup),parkingPrefix(null))));
+        unchanged();
+        unlinkSync(path);
+        seen=null;
+        return {state:'absent',online:false};
+      }
       requireSafe(same(original.target,launcher)&&['','--background'].includes(original.arguments));
       unchanged();
     }
@@ -119,6 +108,7 @@ export function createLegacyStartup({root,kind,projectRoot,protection,backupDir,
     const isOnline=active&&data.equals(connected);
     requireSafe(!active||isOnline||data.equals(offline));
     seen=existing;
+    if(active)authorize(existing);
     if(operation==='check'||operation==='restore'&&!active)
       return {state:active?'active':'legacy',online:isOnline};
     if(operation==='activate'){
@@ -159,5 +149,6 @@ export function createLegacyStartup({root,kind,projectRoot,protection,backupDir,
       requireSafe(false);
     }
   }
-  return Object.freeze({check:()=>run('check'),activate:({online=false}={})=>run('activate',online),restore:()=>run('restore')});
+  return Object.freeze({check:()=>run('check'),details:()=>verified,
+    activate:({online=false}={})=>run('activate',online),restore:()=>run('restore')});
 }

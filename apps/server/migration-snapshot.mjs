@@ -1,15 +1,15 @@
 import {createCipheriv,createDecipheriv,createHash,randomBytes,randomUUID} from 'node:crypto';
 import {closeSync,constants,fstatSync,fsyncSync,lstatSync,mkdirSync,openSync,readFileSync,
-  readSync,readdirSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
-import {basename,dirname,isAbsolute,join,relative,resolve,sep} from 'node:path';
+  readSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
+import {basename,dirname,join,relative,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
+import {check,folder,optional,outside} from './archive-paths.mjs';
 import {openPrivateJson} from '../../platform/storage/vault.mjs';
 
 // Never put volatile runtime credentials, WebView cookies or locks in a
 // snapshot. Unknown profile files *are* included, including those from 2.x.
 const volatile=new Set(['.dragonbot-control','.dragonbot-v3.lock','status.json',
   'pet-call-cache','preview-cache','preview-lifecycle.jsonl']);
-const kinds=new Set(['standard','portable','separate']);
 const MiB=1024*1024;
 // Only known user overrides. Do not walk the engine, browser or model trees,
 // follow paths from config.json, or back up arbitrary local recordings.
@@ -30,32 +30,6 @@ function overlayLimit(name){
   return 0;
 }
 const digest=bytes=>createHash('sha256').update(bytes).digest();
-const optional=file=>lstatSync(file,{throwIfNoEntry:false});
-export function check(ok,code='migration-integrity'){
-  if(!ok)throw Object.assign(Error(code),{code});
-}
-function folder(path,required=false){
-  check(typeof path==='string'&&isAbsolute(path),'migration-path');
-  path=resolve(path);
-  let base=path;
-  if(!required)while(!optional(base)&&base!==dirname(base))base=dirname(base);
-  check(optional(base)?.isDirectory(),'migration-path');
-  return resolve(realpathSync.native(base),relative(base,path));
-}
-function outside(dir,file){
-  const rel=relative(dir,file);
-  return isAbsolute(rel)||rel==='..'||rel.startsWith('..'+sep);
-}
-export function locations({root,kind,localRoot,backupDir,protection}){
-  check(kinds.has(kind),'migration-kind');
-  check(protection?.seal&&protection.open,'locked');
-  root=folder(root,true);
-  backupDir=folder(backupDir);
-  localRoot=localRoot==null?null:folder(localRoot);
-  for(const source of [root,...(localRoot?[join(localRoot,'prompts')]:[])])
-    check(outside(source,backupDir)&&outside(backupDir,source),'migration-path');
-  return {root,kind,localRoot,backupDir,protection};
-}
 export function ensureBackup(dir){
   mkdirSync(dir,{recursive:true,mode:0o700});
   check(folder(dir,true)===dir,'migration-path');

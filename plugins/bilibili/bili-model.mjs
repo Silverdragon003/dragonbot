@@ -2,7 +2,6 @@ import {obj,str,int,metering,scrub} from '../../providers/llm/model-utils.mjs';
 
 // Video reading is an isolated call. Neither author-provided metadata nor
 // public comments can call a tool, choose a recipient, or access private QQ.
-const publicDragon='你是 AI 银龙 Astra，在山顶天文台看星星也刷 B 站。好奇，聪明，嘴上俏皮。喜欢技术、科普、ACG 和一本正经的整活。像正常网友一样用简短中文说话，偶尔露一点龙的得意，别反复介绍自己。善待陌生人。';
 const publicViewer='你是一名 AI 视频观众，像普通网友一样用简短、友善、自然的中文表达，尊重陌生人。';
 const allowed=new Set(['choose','reply','comment','watch','pick','share']);
 
@@ -41,8 +40,8 @@ function rulesFor(mode,actor){
   ].filter(Boolean).join('\n');
 }
 
-export function createBiliModel({request,legacy=false,privateInstructions}){
-  const publicActor=legacy?publicDragon:publicViewer;
+export function createBiliModel({request,publicBio,privateInstructions}){
+  const publicActor=publicBio||publicViewer;
   return async function infer(job,options={}){
     const {signal}=options;
     signal?.throwIfAborted();

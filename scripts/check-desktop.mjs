@@ -11,7 +11,7 @@ import {tmpdir} from 'node:os';
 import {basename,dirname,join,resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
-import {callFixture,first,second,question,answer,installSyntheticDevice,until} from './call-fixture.mjs';
+import {callFixture,first,second,question,answer,installSyntheticDevice,until,stageReferences} from './call-fixture.mjs';
 
 const require=createRequire(new URL('../apps/desktop/package.json',import.meta.url));
 const prefix='dragonbot-desktop-check-';
@@ -33,6 +33,7 @@ async function launch(){
     mkdirSync(join(dir,'app','local'),{recursive:true});
     mkdirSync(join(dir,'calls'));
     if(process.env.DRAGONBOT_CHECK_AVATARS){
+      stageReferences(join(dir,'app','local'));
       const {loadAvatar,localVersion,whaleVersion}=await import('../apps/call/avatar.mjs');
       for(const [id,version] of [['silver',localVersion],['whale',whaleVersion]]){
         const model=loadAvatar(resolve(process.env.DRAGONBOT_CHECK_AVATARS),id);
@@ -102,8 +103,10 @@ async function run(electron){
   }
   const options={root:join(dir,'vault'),app:join(dir,'app'),'dragon-node':process.env.DRAGONBOT_TEST_NODE};
   const local=join(options.app,'local');
-  const login={read:()=>({supported:true,enabled:false}),write:()=>assert.fail('login item')};
-  const trayFactory=()=>Object.assign(new EventEmitter(),{setToolTip(){},setContextMenu(){},destroy(){}});
+  let loginEnabled=true;
+  const login={read:()=>({supported:true,enabled:loginEnabled,mode:'backend',online:true}),write:()=>assert.fail('login item')};
+  let trayMenu;
+  const trayFactory=()=>Object.assign(new EventEmitter(),{setToolTip(){},setContextMenu(menu){trayMenu=menu;},destroy(){}});
   async function snapshot(win,name){
     win.webContents.invalidate();
     await win.webContents.capturePage(undefined,{stayHidden:true});
@@ -140,6 +143,61 @@ async function run(electron){
     await showTab(w);
     assert.deepEqual(await js(w,"[typeof require,typeof process,typeof dragonPetBridge,location.hash]"),['undefined','undefined','undefined','']);
     assert(!w.webContents.session.isPersistent());
+    assert.equal(await js(w,"document.querySelector('[aria-label=登录时启动]')"),null);
+    await js(w,"[...document.querySelectorAll('nav button')].find(el=>el.textContent==='偏好设置').click()");
+    const hasLogin=on=>js(w,`!!document.querySelector('[aria-label=登录时启动][aria-checked="${on}"]:enabled')`);
+    await until(()=>hasLogin(true),'current startup entry');
+    await until(()=>js(w,"!!document.querySelector('.proxy-card [aria-label=代理方式]')"),'proxy and startup controls');
+    assert(await js(w,"!!document.querySelector('[aria-label=联网搜索]')&&!document.querySelector('[aria-label=显示桌宠]')"));
+    // Hidden windows may pause transitions on the previously selected tab.
+    await js(w,"document.querySelectorAll('nav button').forEach(el=>el.getAnimations().forEach(anim=>anim.finish()))");
+    await snapshot(w,'preferences');
+    // Hidden fixture windows never accept the native confirmation dialog.
+    const cancelled=await js(w,"window.dragonDesktop.startup(false)");
+    assert.deepEqual(cancelled,{ok:false,code:'cancelled'});
+    await click(w,'[aria-label=登录时启动]');
+    await until(()=>hasLogin(true),'cancelled switch stays enabled');
+    loginEnabled=false;
+    await js(w,"void dispatchEvent(new Event('focus'))");
+    await until(()=>hasLogin(false),'external startup setting refreshed');
+    // Only the native dialog can create this preference. A local authenticated
+    // panel can observe and revoke it but cannot write an approval.
+    const {callMediaConsent}=await import('../apps/desktop/call-consent.mjs');
+    const permission=callMediaConsent(dir,{warn:()=>assert.fail('cannot save test permission')});
+    const permissions=()=>trayMenu.items.find(x=>x.label==='通话权限').submenu.items;
+    const permissionRows=()=>js(w,`[...document.querySelectorAll('.pref-row')]
+      .filter(row=>['麦克风','摄像头'].includes(row.querySelector('h2')?.textContent))
+      .map(row=>[row.querySelector('h2').textContent,row.querySelector('p').textContent,row.querySelector('button,.tag')?.textContent])`);
+    assert.deepEqual(permissions().map(x=>x.enabled),[false,false]);
+    assert.equal(permission.remembered('microphone'),false);
+    assert.equal(permission.remembered('camera'),false);
+    assert.equal(await js(w,'typeof window.dragonDesktop.rememberCallMicrophone'),'undefined');
+    assert.equal(await js(w,'typeof window.dragonDesktop.rememberCallCamera'),'undefined');
+    permission.remember('microphone');
+    permission.remember('camera');
+    await js(w,"void dispatchEvent(new Event('focus'))");
+    await until(()=>js(w,"!!document.querySelector('[aria-label=取消麦克风授权]')&&!!document.querySelector('[aria-label=取消摄像头授权]')"),'saved call settings');
+    assert.deepEqual(await permissionRows(),[['麦克风','麦克风已授权','取消授权'],['摄像头','摄像头已授权','取消授权']]);
+    await snapshot(w,'call-permissions');
+    await click(w,'[aria-label=取消麦克风授权]');
+    await until(()=>!permission.remembered('microphone'),'microphone permission revoked');
+    assert.deepEqual(await js(w,'window.dragonDesktop.callMicrophone()'),{ok:true,value:false});
+    assert.deepEqual(await js(w,'window.dragonDesktop.callCamera()'),{ok:true,value:true});
+    await until(()=>!permissions()[0].enabled&&permissions()[1].enabled,'tray shows independent camera setting');
+    assert.equal(permissions()[1].label,'摄像头 · 取消授权');
+    assert.deepEqual(await permissionRows(),[['麦克风','麦克风未授权','使用时询问'],['摄像头','摄像头已授权','取消授权']]);
+    permissions()[1].click();
+    await until(()=>!permission.remembered('camera')&&!permissions()[1].enabled,'tray camera permission revoked');
+    await js(w,"void dispatchEvent(new Event('focus'))");
+    await until(()=>js(w,"!document.querySelector('[aria-label=取消摄像头授权]')"),'tray reset reflected in the panel');
+    assert.deepEqual(await permissionRows(),[['麦克风','麦克风未授权','使用时询问'],['摄像头','摄像头未授权','使用时询问']]);
+    permission.remember('camera');
+    await js(w,"void dispatchEvent(new Event('focus'))");
+    await until(()=>js(w,"!!document.querySelector('[aria-label=取消摄像头授权]')"),'re-approved camera');
+    await click(w,'[aria-label=取消摄像头授权]');
+    await until(()=>!permission.remembered('camera'),'camera permission revoked');
+    assert.deepEqual(await js(w,'window.dragonDesktop.callCamera()'),{ok:true,value:false});
+    await showTab(w);
     assert.equal(await js(w,"(awaitable=>awaitable)(window.dragonDesktop.save('astra','0'.repeat(64),{path:'bad'}).then(x=>x.ok))"),false);
     await js(w,"void window.open('https://example.invalid/')");
     assert.equal(windows().length,1);measure('panel');
@@ -155,7 +213,38 @@ async function run(electron){
     assert(await js(w,"document.querySelector('.wordmark small').offsetHeight<30"));
     assert(await js(w,"[...document.querySelectorAll('.link-row:has(select) .row-info')].every(x=>x.offsetWidth>135)"));
     await until(()=>js(w,"!document.querySelector('[aria-label=显示桌宠]').disabled"),'stable controls');
+    const layout=await js(w,`(()=>{
+      const cards=['桌面形象','语音唤醒','悬浮字幕'].map(title=>
+        [...document.querySelectorAll('.card')].find(el=>el.querySelector('h2')?.textContent===title));
+      const captions=['字幕行数','字幕字号','字幕背景'].map(label=>cards[2]?.querySelector('select[aria-label="'+label+'"]'));
+      const stacked=nodes=>nodes.map(el=>el?.getBoundingClientRect()).every((box,i,boxes)=>
+        box?.width>0&&box.height>0&&(!i||box.top>=boxes[i-1].bottom));
+      return {cards:stacked(cards),captions:stacked(captions)};
+    })()`);
+    assert(layout.cards,'Desktop appearance, wake and captions must stack vertically in that order.');
+    assert(layout.captions,'Caption lines, font size and background must occupy separate rows.');
     await snapshot(w,'desktop');
+    if(art&&!noWebgl){
+      await js(w,"[...document.querySelectorAll('nav button')].find(el=>el.textContent==='通话中心').click()");
+      await until(()=>w.webContents.mainFrame.frames.some(f=>f.url.includes('/portrait')),'local portrait frame');
+      const model=w.webContents.mainFrame.frames.find(f=>f.url.includes('/portrait'));
+      await model.executeJavaScript("void Object.defineProperty(document,'hidden',{value:false,configurable:true})");
+      await until(()=>js(w,"!!document.querySelector('.stage-views')"),'portrait first frame');
+      await snapshot(w,'call-center');
+      await click(w,'.stage-views button:last-child');
+      await until(()=>model.executeJavaScript("document.querySelector('canvas').dataset.shot==='full'"),'portrait full body');
+      await model.executeJavaScript("window.levelsSeen=[];addEventListener('message',e=>{if(e.data?.type==='portrait-mouth')levelsSeen.push(e.data.level)})");
+      await js(w,"void Object.defineProperty(document,'hidden',{value:false,configurable:true})");
+      await js(w,"[...document.querySelectorAll('.sound-modes button')].find(el=>el.textContent==='日语').click()");
+      await until(()=>js(w,"!!document.querySelector('.sound-choice .sound-play:enabled')"),'reference playback ready');
+      await click(w,'.sound-choice .sound-play');
+      await until(()=>model.executeJavaScript("levelsSeen.some(n=>n>0)"),'speaking portrait');
+      await click(w,'.sound-choice .sound-held');
+      await until(()=>model.executeJavaScript("levelsSeen.at(-1)===0"),'portrait stopped');
+      await snapshot(w,'call-center-full');
+      await showTab(w);
+      await until(()=>!w.webContents.mainFrame.frames.length,'release preview');
+    }
     await click(w,'[aria-label=切换伙伴]');
     await until(()=>js(w,"document.querySelectorAll('dialog .pick').length===2"),'partner choice');
     await js(w,"document.querySelectorAll('dialog .pick')[1].click()");
@@ -194,6 +283,9 @@ async function run(electron){
     await js(reopened,"document.querySelector('button.logout').click()");
     await until(()=>js(reopened,"!document.querySelector('nav')"),'logout');
     assert.equal(await js(reopened,"window.dragonDesktop.read('astra').then(x=>x.code)"),'unauthorized');
+    assert.equal(await js(reopened,"window.dragonDesktop.login().then(x=>x.code)"),'unauthorized');
+    assert.equal(await js(reopened,"window.dragonDesktop.forgetCallCamera().then(x=>x.code)"),'unauthorized');
+    assert.equal(await js(reopened,"window.dragonDesktop.quit().then(x=>x.code)"),'unauthorized');
     assert.equal(await js(reopened,"document.querySelector('.login button').textContent"),'关闭面板');
     await js(reopened,"void setTimeout(()=>document.querySelector('.login button').click(),40)");
     await until(()=>reopened.isDestroyed()&&windows().length===2,'logout close');
@@ -230,6 +322,7 @@ async function run(electron){
       const call=windows().find(win=>win.webContents.getURL().startsWith('http://127.0.0.1:5200/'));
       assert(call);
       await until(()=>js(call,"document.body.dataset.mode==='ready'"),'pickup');
+      assert.equal(call.webContents.ipc.listenerCount('dragon:capture'),1,'pet uses the shared desktop permission handler');
       assert.equal(await js(call,"document.body.dataset.pet"),'on');
       assert.equal(await js(call,"typeof window.dragonDesktop"),'undefined');
       assert.equal(await js(call,"document.querySelector('#desktopDevices').hidden"),false);

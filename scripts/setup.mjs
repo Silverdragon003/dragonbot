@@ -1,30 +1,31 @@
 import {createInterface} from 'node:readline';
-import {existsSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {projectRoot} from '../platform/paths.mjs';
 import {components,installComponent} from './setup/components.mjs';
-import {installDeps,npmRunner,pinRuntime} from './setup/npm.mjs';
+import {npmRunner,pinRuntime} from './setup/npm.mjs';
+import {installBase,supportedNode} from './setup/desktop.mjs';
 import {run} from './setup/files.mjs';
 import {bundleType,candidates,sourceMode,sourceNames,ttsModels} from './setup/sources.mjs';
 
 // Explicit opt-in list for the default plan. A new engine must never start
 // downloading weights just because it was added to the component catalog.
-const defaults=['memory','preview','phone','ffmpeg','silver','asr','whale'];
+const defaults=['memory','phone','ffmpeg','silver','asr','whale'];
 const withDefaults=selected=>new Map([...defaults.map(key=>[key,[]]),...selected]);
 const optional=['breeze-int4','breeze','ja','qwen-asr'];
-const numbered=[...optional,...defaults];
+// Keep the original numbers for model installs. The old preview slot is retired.
+const numbered=[...optional,defaults[0],null,...defaults.slice(1)];
 const manual={r:'rvc',l:'cubism',i:'breeze-int4',b:'breeze',s:'silver'};
 
 const help=[
   '双击 安装环境.cmd 进入菜单，或运行 npm run setup -- 加以下参数。',
-  '  --default                基础环境、向量记忆、面板预览、手机隧道、FFmpeg、银龙、SenseVoice 和大肥鱼',
+  '  --default                基础环境、向量记忆、手机隧道、FFmpeg、银龙、SenseVoice 和大肥鱼',
   '                           可叠加其他选项，如 --default --breeze-int4 --ja',
-  '  --basic                  仅安装基础环境',
+  '  --basic                  仅安装 3.0 后台、Web 管理页和 Electron 桌面端',
   '  --check                  仅检查，不安装',
   '  --repair                 重新安装所选 npm 依赖',
   '  --source cn              源码包默认国内镜像优先，可换 auto、official 或 offline',
-  '  --memory --preview --phone --ffmpeg     可按需组合',
+  '  --memory --phone --ffmpeg     可按需组合',
   '  --asr                    本地识别 SenseVoice（约 240 MB）',
   '  --qwen-asr               本地语音识别 Qwen3-ASR 0.6B INT8（非必需，约 987 MB）',
   '                           识别准确率可能比 SenseVoice 更高',
@@ -37,7 +38,7 @@ const help=[
   '  --silver [角色目录 Studio目录]  下载银龙形象，或从已有的两个目录安装',
   '  --whale                  下载大肥鱼形象 · 蓝鲸女仆（CC BY-NC-SA 4.0）',
   '  --cubism SDK压缩包        使用已取得授权的官方 Web 5 R6 原包',
-  '  --memory-from 目录 或 --preview-from 安装包    复用本地文件',
+  '  --memory-from 目录         复用本地向量模型',
   '  --asr-from 目录            复用所选识别模型和词表，未选时默认 SenseVoice',
   '  --qwen-asr-from 目录       从本地目录安装 Qwen3-ASR'
 ].join('\n');
@@ -63,6 +64,7 @@ export function parseArgs(args){
   let repair=false,standard=false,asrFrom;
   for(let i=0;i<args.length;i++){
     const flag=args[i];
+    if(flag==='--preview'||flag==='--preview-from')throw Error(flag+' 已停用，3.0 基础安装已包含 Electron 桌面端。请移除此项及其路径。');
     if(flag==='--zh')throw Error('--zh 已停用，已安装的 VoxCPM 2 可继续使用。请移除此参数，或改用 --breeze-int4 或 --breeze 安装中文配音、--ja 安装日语配音。');
     if(flag==='--repair'){repair=true;continue;}
     if(flag==='--default'){
@@ -70,7 +72,7 @@ export function parseArgs(args){
       standard=true;continue;
     }
     if(flag==='--basic'){if(args.length!==1)throw Error('--basic 需单独使用');continue;}
-    const from=['--memory-from','--preview-from','--asr-from','--qwen-asr-from'].includes(flag);
+    const from=['--memory-from','--asr-from','--qwen-asr-from'].includes(flag);
     const key=flag.slice(2,from?-5:undefined);
     const duplicate=flag==='--asr-from'?asrFrom:selected.has(key);
     if(!flag.startsWith('--')||!Object.hasOwn(components,key)||duplicate)throw Error('安装参数未知或重复，请用 --help 查看。');
@@ -103,6 +105,7 @@ export function menuChoice(line){
   const selected=new Map(),localPaths=new Set();
   for(const k of new Set(entries)){
     if(k==='d')continue;
+    if(k==='6')throw Error('第 6 项已停用，3.0 基础安装已包含 Electron 桌面端。只装基础环境请输入 0。');
     if(k==='123')throw Error('可选模型编号已调整，请输入 1234 全选，或按新菜单选择。');
     const path=Object.hasOwn(manual,k);
     const key=path?manual[k]:/^[1-9]\d*$/.test(k)&&numbered[Number(k)-1];
@@ -125,7 +128,8 @@ export async function menu(ask,initial=sourceMode()){
         '只读取本机文件，不联网下载。缺少组件时请按 M 切换下载源。');
   }
   else if(mode!=='official')console.log('可从第三方镜像下载公开组件，按项目清单校验。仅使用原站请选「仅官方源」。');
-  console.log('\n回车或 D  默认安装（基础环境和第 5–11 项）');
+  console.log('\n基础环境包含 3.0 后台、Web 管理页和 Electron 桌面端。');
+  console.log('回车或 D  默认安装（基础环境和第 5、7–11 项）');
   const show=keys=>keys.forEach(key=>console.log('  '+String(numbered.indexOf(key)+1).padStart(2)+'  '+components[key]));
   console.log('\n可选模型（默认跳过，中文配音通常二选一，输入 1234 全选四项）');
   show(optional);
@@ -213,27 +217,29 @@ export async function applyOptions(selected,context,install=installComponent){
 async function main(){
   let plan=parseArgs(process.argv.slice(2));
   if(plan.help){console.log(help);return;}
-  if(process.platform!=='win32'||process.arch!=='x64'||Number(process.versions.node.split('.')[0])<22)
-    throw Error('需要 Windows x64 和 64 位 Node.js 22+（含 npm）。');
+  if(process.platform!=='win32'||process.arch!=='x64'||!supportedNode())
+    throw Error('安装器需要 Windows x64 和 64 位 Node.js 22.13 或更高版本（含 npm）。');
   const mode=plan.source??sourceMode();
   if(plan.menu)plan=await promptPlan(mode);
   if(plan.cancel){console.log('已退出。');return;}
   const local=join(projectRoot,'local');
   const doctor=()=>run(process.execPath,[join(projectRoot,'scripts','doctor.mjs'),...(plan.check?[]:['--compact'])],
-    {env:{...process.env,ASTRA_QQ_LOCAL:local},label:'环境检查，请根据上面的缺少项处理'});
-  if(plan.check){doctor();return;}
+    {env:{...process.env,ASTRA_QQ_LOCAL:local},label:'环境检查'});
+  if(plan.check){
+    try{doctor();}catch{console.error('环境检查未通过，请先处理上面的缺少项。');process.exitCode=1;}
+    return;
+  }
   process.env.DRAGONBOT_SOURCE=plan.source??mode;
   console.log('本次下载源 · '+sourceNames[process.env.DRAGONBOT_SOURCE]);
   console.log('\n配置基础环境 · Node.js '+process.version);
-  if(!existsSync(join(projectRoot,'package-lock.json')))throw Error('缺少 package-lock.json，请完整解压源码。');
   const npm=npmRunner(local);
-  await installDeps(projectRoot,npm,local,plan.repair);
+  await installBase(projectRoot,npm,local,plan.repair);
   pinRuntime(local,npm);
   const results=await applyOptions(plan.selected,{local,npm,repair:plan.repair});
   console.log('\n检查安装结果');
   let healthy=true;
   try{doctor();}catch{healthy=false;}
-  console.log('\n'+(healthy?'基础环境已就绪。双击「启动 DragonBot.cmd」打开面板。':'基础检查未通过，请先处理上面的缺少项。'));
+  console.log('\n'+(healthy?'基础环境已就绪。双击「启动 DragonBot.cmd」打开 3.0 桌面端。':'基础检查未通过，请先处理上面的缺少项。'));
   for(const {name,ok,detail} of results)console.log('  '+(ok?'✓ ':'× ')+name+'  '+detail);
   if(results.some(r=>r.ok&&r.key==='ja'))
     console.log('到「通话中心」选「日语」，点「合成试听」听一句问候。已有声线选择会保留。');

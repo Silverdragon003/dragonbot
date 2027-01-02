@@ -9,10 +9,10 @@ import {projectRoot,silverDragon,blueWhale} from '../platform/paths.mjs';
 export const ciWorkflow = '.github/workflows/test.yml';
 const allowedRoots = new Set([
   '.gitattributes', '.gitignore', 'README.md', 'LICENSE', 'config.example.json',
-  'package.json', 'package-lock.json', '安装环境.cmd', '启动 DragonBot.cmd', '更新 DragonBot.cmd'
+  'package.json', 'package-lock.json', '安装环境.cmd', '启动 DragonBot.cmd'
 ]);
 const allowedFolders = new Set([
-  'apps', 'assets', 'core', 'desktop', 'docs', 'platform', 'plugins', 'providers', 'prompts', 'scripts', 'sdk', 'skills', 'src', 'tests', 'voice', 'web'
+  'apps', 'assets', 'core', 'docs', 'platform', 'plugins', 'providers', 'presets', 'scripts', 'sdk', 'tests'
 ]);
 // Only these reviewed assets may leave the machine. A private replacement
 // with the same filename must not silently end up in the archive.
@@ -32,11 +32,11 @@ export function checkPath(path) {
   if (!allowedFolders.has(parts[0]) || parts.length < 2 ||
       parts.some(p => !/^[\p{L}\p{N}_-][\p{L}\p{N}_. -]*$/u.test(p) ||
         /^(?:node_modules|local|dist|__pycache__|cache|logs|models|data|recordings)$/i.test(p)) ||
-      !(assets.has(path) || path === 'core/package.json' || /^(?:core|sdk)\/[\w\/-]+\.d\.mts$/.test(path) || path === 'src/memory/engine/BGE-LICENSE.txt' ||
-        path === 'scripts/container/Dockerfile' || path === 'voice/style-presets.json' || path === 'scripts/source-files.json' || /^scripts\/setup\/(?:models\.json|asr-lock\.json|pypi-files\.json|requirements-(?:zh|ja|breeze)\.txt)$/.test(path) ||
-        /^(?:src\/memory\/engine|apps\/desktop)\/package(?:-lock)?\.json$/.test(path) ||
+      !(assets.has(path) || /^presets\/(?:astra|whale|default)\/profile\.json$/.test(path) || path === 'core/package.json' || /^(?:core|sdk)\/[\w\/-]+\.d\.mts$/.test(path) || path === 'providers/embedding/BGE-LICENSE.txt' ||
+        path === 'scripts/container/Dockerfile' || path === 'providers/tts/runtime/style-presets.json' || path === 'scripts/source-files.json' || /^scripts\/setup\/(?:models\.json|asr-lock\.json|pypi-files\.json|requirements-(?:ja|breeze)\.txt)$/.test(path) ||
+        /^(?:providers\/embedding|apps\/desktop)\/package(?:-lock)?\.json$/.test(path) ||
         /^apps\/web\/(?:package(?:-lock)?\.json|tsconfig\.json|[a-zA-Z0-9_/-]+\.tsx?)$/.test(path) ||
-        /\.(?:md|mjs|js|html|css|py|ps1|xaml)$/.test(path))) {
+        /\.(?:md|mjs|js|html|css|py|ps1)$/.test(path))) {
     throw Error('不允许导出的路径 ' + path);
   }
 }
@@ -102,7 +102,11 @@ export function collect(root = projectRoot) {
       {cwd: root, encoding: 'utf8', windowsHide: true});
     const visible = new Set(listing.split('\0').filter(Boolean));
     visible.delete(ciWorkflow);
-    for (const name of visible) if (!files.has(name)) throw Error('Git 可见但不在发布清单中，先检查 ' + name);
+    // The archive is built from the working tree. A removed path can still
+    // appear in the index until the deletion is staged. Keep rejecting extra
+    // files (including dangling links) and missing entries in the manifest.
+    for (const name of visible) if (!files.has(name) && lstatSync(join(root,name),{throwIfNoEntry:false}))
+      throw Error('Git 可见但不在发布清单中，先检查 ' + name);
     for (const name of files.keys()) if (!visible.has(name)) throw Error('Git 未包含清单中的文件 ' + name);
   }
   return files;

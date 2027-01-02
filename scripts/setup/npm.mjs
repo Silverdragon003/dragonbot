@@ -111,7 +111,26 @@ export function npmRunner(local){
 
 // npm ci first removes node_modules. Build beside the destination to leave the
 // last working tree intact if the registry, disk or integrity checks fail.
-export async function installDeps(root,npm,local,repair=false){
+// npm ships ONNX binaries for six targets. Keep only the current one in a
+// new installation. Existing installations and npm's download cache are
+// untouched. Unknown layouts must not lose any files.
+export function prepareEmbedding(stage,platform=process.platform,arch=process.arch){
+  if(!['win32','linux','darwin'].includes(platform)||!['x64','arm64'].includes(arch))return;
+  let bin=stage;
+  for(const part of ['node_modules','onnxruntime-node','bin','napi-v6']){
+    bin=join(bin,part);
+    if(!lstatSync(bin,{throwIfNoEntry:false})?.isDirectory())return;
+  }
+  const plain=path=>lstatSync(path,{throwIfNoEntry:false})?.isDirectory();
+  if(!plain(join(bin,platform))||!plain(join(bin,platform,arch))||
+      !regular(join(bin,platform,arch,'onnxruntime_binding.node')))return;
+  for(const os of ['win32','linux','darwin']){
+    const other=arch==='x64'?'arm64':'x64';
+    const dir=os===platform?join(bin,os,other):join(bin,os);
+    if(plain(dir))renameSync(dir,join(stage,'unused-onnx-'+os));
+  }
+}
+export async function installDeps(root,npm,local,repair=false,prepare){
   const lock=JSON.parse(readFileSync(join(root,'package-lock.json'),'utf8'));
   if(!repair&&ready(root,lock)){console.log('  npm 依赖与锁文件一致，已跳过。');return;}
   const area=join(local,'setup');
@@ -123,8 +142,10 @@ export async function installDeps(root,npm,local,repair=false){
     copyFileSync(join(root,'package.json'),join(stage,'package.json'));
     if(sourceMode()==='offline')save(join(stage,'package-lock.json'),JSON.stringify(localLock(lock,stage)));
     else copyFileSync(join(root,'package-lock.json'),join(stage,'package-lock.json'));
-    await npm.exec(['ci','--include=dev','--prefix',stage],stage,lock);
+    await npm.exec(['ci','--include=dev','--include=optional','--prefix',stage],stage,lock);
     if(!ready(stage,lock))throw Error('npm 没有装齐锁文件中要求的依赖，已保留原环境');
+    // The desktop runtime must also be ready before replacing a working client.
+    if(prepare)await prepare(stage);
     if(existsSync(modules)){
       if(!lstatSync(modules).isDirectory())throw Error('node_modules 不是普通目录，未替换。');
       renameSync(modules,backup);

@@ -1,7 +1,7 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {callRanges} from '../../providers/realtime/call-options.mjs';
 import {qwenAsr,senseAsr} from '../../providers/asr/local-asr.mjs';
-import {designSpec,parseTuning,stock} from '../../providers/realtime/native-voice.mjs';
+import {designSpec,parseTuning,knownVoice} from '../../providers/realtime/native-voice.mjs';
 import {phoneOrigin,validTunnelToken} from '../call/phone-tunnel.mjs';
 import {modelFor,modelsByLanguage,ttsSettings} from '../../providers/tts/tts-models.mjs';
 import {voiceStyleFields} from '../../providers/tts/voice-styles.mjs';
@@ -19,7 +19,7 @@ const voiceId=id=>typeof id==='string'&&/^[a-z][a-z0-9_-]{0,30}$/.test(id);
 const clean=(s,max=240)=>typeof s==='string'&&s.length<=max&&s.isWellFormed()&&!/[\x00-\x1f]/.test(s)&&!looksSecret(s);
 const label=s=>clean(s)&&!/[\\/]/.test(s);
 const personalKey=key=>typeof key==='string'&&/^v[a-f0-9]{16}$/.test(key);
-const nativeKey=key=>personalKey(key)||voiceId(key)&&(Object.hasOwn(stock,key)||['silver','frost','sugar'].includes(key));
+const nativeKey=key=>personalKey(key)||voiceId(key)&&knownVoice(key);
 const nativeLabel=s=>label(s)&&!/voice[_-][a-z0-9_-]{8,}/i.test(s);
 const caption=id=>modelId(id)&&!/(?:^|:)\/|(?:^|\/)\.\.(?:$|\/)/.test(id)&&!looksSecret(id);
 const list=v=>Array.isArray(v)?v:[];
@@ -46,7 +46,7 @@ function matrix(value){
     value.every(line=>typeof line==='string'&&line.length===value.length&&/^[01]+$/.test(line)))return [...value];
 }
 function catalog(items,remote){
-  return list(items).filter(v=>voiceId(v?.id)&&label(v.name)&&[undefined,'both','zh','ja'].includes(v.language)).map(item=>{
+  return list(items).filter(v=>voiceId(v?.id)&&!v.hidden&&label(v.name)&&[undefined,'both','zh','ja'].includes(v.language)).map(item=>{
     const {id,name,language='both'}=item;
     const clip=item.language==='both'?{...item,language:undefined}:item;
     const ttsModels={};
@@ -56,7 +56,7 @@ function catalog(items,remote){
     }
     const out={id,name,language,ttsModels};
     if(remote)return out;
-    for(const k of ['imported','bundled','hidden','legacy'])if(typeof item[k]==='boolean')out[k]=item[k];
+    for(const k of ['imported','bundled','legacy'])if(typeof item[k]==='boolean')out[k]=item[k];
     if(label(item.originalName))out.originalName=item.originalName;
     for(const k of ['refText','suggestedText'])if(clean(item[k],1000))out[k]=item[k];
     for(const k of ['voiceStyles','presetStyles']){
@@ -78,7 +78,8 @@ function metadata(menus,remote){
   // design records. Old user-defined names can contain paths or IDs. Keep
   // such voices removable under a neutral label.
   const choices=list(menus.native?.choices).filter(c=>nativeKey(c?.key)&&(personalKey(c.key)||nativeLabel(c.name)))
-    .map(({key,name,group},index)=>({id:key,key,name:nativeLabel(name)?name:'项目声线 '+(index+1),
+    .map(({key,name,group,hasSample},index)=>({id:key,key,name:nativeLabel(name)?name:'项目声线 '+(index+1),
+      ...(!remote&&typeof hasSample==='boolean'&&!personalKey(key)&&{hasSample}),
       ...(nativeLabel(group)&&{group})}));
   const native={choices};
   if(remote)return {voices,engines,captionModels,native};
@@ -91,7 +92,7 @@ function metadata(menus,remote){
   const bili=scalar(menus.bili??{},['phase','signed','paused','replyCount','commentCount']);
   if(label(menus.bili?.name))bili.name=menus.bili.name;
   if(bili.phase==='qr')bili.matrix=matrix(menus.bili.matrix);
-  return {voices,engines,captionModels,native,rvc,phone,bili,hiddenVoices:catalog(menu.hiddenVoices,false),
+  return {voices,engines,captionModels,native,rvc,phone,bili,
     voiceRevision:clean(menu.voiceRevision)?menu.voiceRevision:''};
 }
 function controls(stats,menu,remote){
@@ -132,7 +133,10 @@ function controls(stats,menu,remote){
   for(const name of Object.keys(ranges))if(Number.isFinite(stats[name]))preferences[name]=stats[name];
   for(const name of Object.keys(choices)){
     const value=stats[name];
-    if(name==='captionModel'?caption(value):name==='voiceChoice'?nativeKey(value):label(value))preferences[name]=value;
+    if(['ttsJa','ttsZh','qqTtsJa','qqTtsZh'].includes(name)&&typeof value==='string'){
+      // A worker can report its old selection before it sees the shared library change.
+      preferences[name]=choices[name].some(v=>v.id===value)?value:'';
+    }else if(name==='captionModel'?caption(value):name==='voiceChoice'?nativeKey(value):label(value))preferences[name]=value;
   }
   return {preferences,choices,ranges};
 }
@@ -265,6 +269,7 @@ function tunnel(p){
 export function createSettings(host){
   const {service}=host;
   const invites=new Map(),writing=new Set(),launching=new Set();
+  const trials=new Map(),cancelled=new Map();
   // Two successful token replacements can produce identical public menus.
   // Invalidate old local forms without ever reading or hashing a credential.
   const localChanges=new Map();
@@ -319,6 +324,59 @@ export function createSettings(host){
     writing.add(id);
     try{return await task(state);}finally{writing.delete(id);}
   }
+  function stopTrial(id){
+    const task=trials.get(id);
+    trials.delete(id);
+    task?.controller.abort();
+  }
+  async function audition(id,p,ctx){
+    const {trialId,voiceId:idOfVoice,mode,language}=p;
+    if(trialId!==undefined||p.cancel===true)
+      need(typeof trialId==='string'&&/^[a-zA-Z0-9_-]{8,96}$/.test(trialId));
+    const key=JSON.stringify([id,ctx.deviceId,trialId]);
+    if(p.cancel===true){
+      shape(p,['cancel','trialId']);
+      if(trials.get(id)?.key===key)stopTrial(id);
+      // A page can unmount before its earlier POST reaches the server.
+      // Remember only this device's short-lived, single-use trial ID.
+      else{
+        if(cancelled.size>=128)cancelled.delete(cancelled.keys().next().value);
+        cancelled.set(key,Date.now()+125000);
+      }
+      return {result:'ok'};
+    }
+    shape(p,['trialId','voiceId',mode===undefined?'language':'mode']);
+    need(voiceId(idOfVoice));
+    if(cancelled.get(key)>Date.now())throw fault('cancelled');
+    const status=service.status(id),state=view(id);
+    need(status.running&&status.phase==='running','offline');
+    need(!launching.has(id)&&!host.desktopOpening?.has(id)&&!ongoing.includes(status.call?.phase)&&
+      !ongoing.includes(state.call.phase),'calling');
+    need(!trials.has(id),'busy');
+    if(mode===undefined||mode==='reference'){
+      const voice=state.voices.find(v=>v.id===idOfVoice);
+      need(voice&&(mode==='reference'||['zh','ja'].includes(language)&&voice.ttsModels[language]));
+    }else{
+      need(['native','vc'].includes(mode));
+      const {stats}=status;
+      need(stats?.callSource==='api'&&stats.localAsr===false,'unavailable');
+      need(state.preferences.voiceChoice===idOfVoice&&state.native.choices.some(v=>v.id===idOfVoice&&v.hasSample),'noVoice');
+      if(mode==='vc')need(stats.rvcReady===true,'noModel');
+    }
+    if(!mode||mode==='vc')need(!status.offline&&!host.offline,'unavailable');
+    const task={key,controller:new AbortController()};
+    trials.set(id,task);
+    try{
+      const msg={type:'audition',voiceId:idOfVoice,...(mode?{mode}:{language})};
+      const reply=await service.command(id,msg,{timeout:125000,signal:task.controller.signal});
+      need(!task.controller.signal.aborted&&!ongoing.includes(service.status(id).call?.phase),'cancelled');
+      if(reply.result!=='ok')return {result:result(reply)};
+      const wav=asBase64(reply.sound,5*1024*1024);
+      need(wav.length>=44&&wav.toString('latin1',0,4)==='RIFF'&&wav.toString('latin1',8,12)==='WAVE'&&
+        wav.readUInt32LE(4)===wav.length-8&&Number.isFinite(reply.duration)&&reply.duration>0&&reply.duration<=60000,'failed');
+      return {result:'ok',sound:reply.sound,duration:reply.duration};
+    }finally{if(trials.get(id)===task)trials.delete(id);}
+  }
   async function call(id,p,ctx){
     shape(p,['action']);
     const {action}=p;
@@ -351,6 +409,7 @@ export function createSettings(host){
       if(grant)invites.set(id,grant);
       if(desktop)opens?.set(id,{pet:false});
       launching.add(id);
+      stopTrial(id);
     }
     try{
       const reply=await service.command(id,{type:'call',action,...(grant&&{owner:grant.token})},{timeout:155000});
@@ -376,25 +435,17 @@ export function createSettings(host){
     if(action==='voiceImport')return p.step==='apply'?editLibrary(()=>transfer(host,id,p,true)):transfer(host,id,p,true);
     if(action==='voiceEdit'){
       const {operation,voiceId:idOfVoice,revision}=p;
-      need(['update','rename','remove','restore'].includes(operation)&&voiceId(idOfVoice));
+      need(['update','rename','remove'].includes(operation)&&voiceId(idOfVoice));
       shape(p,['voiceId','operation','revision',...(operation==='update'?writeVoice:operation==='rename'?['name']:[])]);
       if(operation==='update')validateVoice(p);
       if(operation==='rename')need(clean(p.name,80));
       const state=view(id);
       need(revision&&revision===state.voiceRevision,'conflict');
-      need((operation==='restore'?state.hiddenVoices:state.voices).some(v=>v.id===idOfVoice));
+      need(state.voices.some(v=>v.id===idOfVoice));
       const reply=await editLibrary(()=>service.command(id,{type:'import',kind:'voiceEdit',action:'apply',...p}));
       return {result:result(reply),...view(id)};
     }
-    if(action==='audition'){
-      shape(p,['voiceId','language']);
-      need(['zh','ja'].includes(p.language)&&view(id).voices.some(v=>v.id===p.voiceId&&v.ttsModels[p.language]));
-      const reply=await service.command(id,{type:'audition',language:p.language,voiceId:p.voiceId},{timeout:125000});
-      if(reply.result!=='ok')return {result:result(reply)};
-      const wav=asBase64(reply.sound,5*1024*1024);
-      need(wav.subarray(0,4).toString()==='RIFF'&&wav.subarray(8,12).toString()==='WAVE','failed');
-      return {result:'ok',sound:reply.sound,duration:reply.duration};
-    }
+    if(action==='audition')return audition(id,p,ctx);
     if(action==='avatarStudio'){
       shape(p,[]);
       const reply=await service.command(id,{type:'avatarStudio'});
@@ -440,5 +491,9 @@ export function createSettings(host){
     }
     throw fault('invalid');
   }
-  return Object.freeze({view,run});
+  function close(){
+    for(const id of trials.keys())stopTrial(id);
+    cancelled.clear();
+  }
+  return Object.freeze({view,run,close});
 }

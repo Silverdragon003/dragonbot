@@ -1,3 +1,4 @@
+import {luna,terra} from '../../sdk/model-routes.mjs';
 import {companion,defaultModel,modelId,officialEndpoint,parseCompanion,deepseekEndpoint,deepseekModels,flash} from '../profile.mjs';
 import {roughText} from '../../core/memory/context.mjs';
 import {AsyncLocalStorage} from 'node:async_hooks';
@@ -297,7 +298,7 @@ export function createProvider(profile,customKey='',fetcher,catalog,deepseekKey=
       else if(role==='voice'&&explicitPhoneCache(profile)&&!standard)
         body={...payload,model,store:false};
       else if(standard||official&&payload.model===model&&format?.name==='live_caption'&&
-          (model==='gpt-6-luna'||role==='caption'&&model==='gpt-6.1-terra'))
+          (model===luna||role==='caption'&&model===terra))
         body={model,...(count?{}:{store:false}),reasoning:{effort:'low'},...payload};
       else{
         const {prompt_cache_options,reasoning,model:ignored,...rest}=payload;

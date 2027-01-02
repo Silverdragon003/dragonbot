@@ -339,7 +339,8 @@ test('all local ASR providers use the separate encrypted auxiliary channel. No r
     assert.equal(!!preview.avatar.replyCues,mode!=='zero');
     assert.doesNotMatch(JSON.stringify(preview),/抬手|临别告别/);
     if(mode!=='hidden')f.request.avatarMode=mode==='reduced'?'reduced':'full';
-    Object.assign(f.request,{replyCues:mode!=='disabled',cueRules:{gestures:{move_9:{when:'注入的条件'}}},reactions:true});
+    Object.assign(f.request,{replyCues:mode!=='disabled',cueRules:{gestures:{move_9:{when:'注入的条件'}}},reactions:true,
+      callAvatar:{mode:'full',custom:false,description:'不能注入的描述'}});
     const session=await f.start(mode!=='reduced');
     assert.equal(!!session.replyCues,enabled);
     assert.doesNotMatch(JSON.stringify(session),/抬手|临别告别|注入的条件/);
@@ -352,7 +353,8 @@ test('all local ASR providers use the separate encrypted auxiliary channel. No r
     assert.equal(asked.length,1);
     assert.equal(asked[0].question,'我要去睡觉了，晚安。');
     assert.equal(asked[0].replyCues,undefined);
-    assert.doesNotMatch(JSON.stringify(asked),/注入的条件|临别告别/);
+    assert.deepEqual(asked[0].callAvatar,mode==='hidden'?undefined:{mode:mode==='reduced'?'reduced':'full',custom:true});
+    assert.doesNotMatch(JSON.stringify(asked),/注入的条件|临别告别|不能注入的描述/);
     assert.deepEqual(judged.map(x=>x.text),enabled?['我要去睡觉了，晚安。','おやすみ、また明日。']:[]);
     assert.doesNotMatch(JSON.stringify(judged),/注入的条件/);
     if(enabled){
@@ -803,4 +805,18 @@ test('a subscription call with API chat retrieves a past conversation, uses the 
   await delegate({...opts,subscriptionView:'',screen:false,question:'',proactive:true,audioOnly:true,topicContext:ctx});
   assert.equal(tasks[2].model,'reply-model');
   assert.doesNotMatch(tasks[2].params.input[0].text,/橙色的牌子/);
+  // Exercise the actual pickup -> transcription -> dialogue -> subscription
+  // path with a new companion, no camera, memory disabled and no cue service.
+  const f=await fixture(t,{delegate,readContext:hooks.readContext,
+    avatar:()=>({kind:'cubism',custom:true,settings:{},model:Buffer.from('test')})});
+  f.request.avatarMode='full';
+  await f.start(false);await f.play();
+  f.words.push('你能做表情吗？');await f.hear(1);await f.play();
+  assert.equal(tasks.length,4);
+  assert.match(tasks[3].instructions,/小霁/);
+  assert.match(tasks[3].instructions,/Live2D 形象就是你的虚拟身体/);
+  assert.doesNotMatch(tasks[3].instructions,/鼓脸|银龙就是你/);
+  assert.doesNotMatch(JSON.stringify(tasks[3].params.input),/Live2D/);
+  f.instance.stop();
+  assert.deepEqual(f.commits,[]);
 });

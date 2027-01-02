@@ -59,12 +59,12 @@ test('INT4 只复用与原版同名同摘要的魔搭文件，独立量化权重
   }
   assert.equal(shared,9);
 });
-test('三套配音和两套识别的每份 HF 文件都有独立的魔搭版本，只改下载站点',t=>{
+test('日语和原版中文配音及两套识别的每份 HF 文件都有独立的魔搭版本，只改下载站点',t=>{
   const root=temp(t);
-  const tts=['ja','zh','breeze'].flatMap(lang=>modelFiles(root,lang));
+  const tts=['ja','breeze'].flatMap(lang=>modelFiles(root,lang));
   const asr=Object.values({...asrFiles,...qwenAsrFiles});
   const urls=[...tts,...asr].map(f=>f.url).filter(url=>url.startsWith('https://huggingface.co/'));
-  assert.equal(new Set(urls).size,42);
+  assert.equal(new Set(urls).size,35);
   const repositories=new Map();
   for(const url of urls){
     const [origin,path]=url.split(/\/resolve\/[a-f0-9]{40}\//);
@@ -85,7 +85,7 @@ test('三套配音和两套识别的每份 HF 文件都有独立的魔搭版本�
       assert.ok(!candidates(other,'cn').some(x=>x.startsWith('https://modelscope.cn/')));
     }
   }
-  assert.equal(repositories.size,7);
+  assert.equal(repositories.size,6);
   const [a,b]=tts.filter(f=>f.url.endsWith('/dec_m_0.ckpt'));
   assert.notEqual(a.name,b.name);
   assert.notEqual(a.file,b.file);
@@ -141,12 +141,12 @@ test('所有来源均未连接时保留文件名、站点和失败原因，不�
   });
   assert.equal(existsSync(file),false);
 });
-test('M 只选本次来源，保留默认项、123 和本地配音确认',async()=>{
+test('M 只选本次来源，保留默认项、1234 和本地配音确认',async()=>{
   const inputs=['m','invalid','M','2','D 1234','Y'];
   const plan=await menu(async()=>inputs.shift()??null,'offline');
   assert.equal(plan.source,'cn');
-  assert.equal(plan.selected.size,11);
-  assert.equal(parseArgs(['--source','official','--default']).selected.size,7);
+  assert.equal(plan.selected.size,10);
+  assert.equal(parseArgs(['--source','official','--default']).selected.size,6);
   assert.equal(parseArgs(['--default','--source','CN']).source,'cn');
   assert.deepEqual(parseArgs(['--source','offline']),{menu:true,source:'offline'});
   for(const args of [['--source'],['--source',' '],['--source','x'],['--source','cn','--source','auto']])
@@ -169,7 +169,8 @@ test('镜像只用于列出的公开文件，下载地址保留版本和路径',
     [origin,'https://hf-mirror.com/org/repo/resolve/abc/model.bin'],
     ['https://codeload.github.com/org/prj/zip/'+rev,'https://gh-proxy.com/https://github.com/org/prj/archive/'+rev+'.zip'],
     ['https://raw.githubusercontent.com/org/prj/'+rev+'/textures/hair.png','https://cdn.jsdmirror.com/gh/org/prj@'+rev+'/textures/hair.png'],
-    ['https://api.nuget.org/v3-flatcontainer/a/2/a.2.nupkg','https://mirrors.huaweicloud.com/artifactory/api/nuget/v3/nuget-remote/a/2/a.2.nupkg'],
+    ['https://github.com/electron/electron/releases/download/v1.2.3/electron-v1.2.3-win32-x64.zip',
+      'https://gh-proxy.com/https://github.com/electron/electron/releases/download/v1.2.3/electron-v1.2.3-win32-x64.zip'],
     ['https://download-r2.pytorch.org/whl/cu130/a%2Bb.whl','https://mirrors.aliyun.com/pytorch-wheels/cu130/a%2Bb.whl']
   ];
   for(const [url,mirror] of cases){
@@ -270,7 +271,7 @@ test('离线 PyTorch 只读锁定文件，保留散列且不会保留直连 URL'
   await assert.rejects(pythonRequirements(line.replace('download-r2.pytorch.org','example.invalid'),root,true),/来源/);
 });
 test('只对三个源码依赖缩短 wheel 构建路径，在线和离线使用相同的版本与校验值',async()=>{
-  for(const [engine,names] of [['zh',['argbind']],['ja',['argbind','julius','randomname']],['breeze',[]]]){
+  for(const [engine,names] of [['ja',['argbind','julius','randomname']],['breeze',[]]]){
     const file=new URL('../../scripts/setup/requirements-'+engine+'.txt',import.meta.url);
     const pinned=readFileSync(file,'utf8').split(/\r?\n/).filter(line=>line.includes('==')).join('\n');
     for(const offline of [true,false]){

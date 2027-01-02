@@ -1,0 +1,33 @@
+.center-wrap {container-type:inline-size}
+.card.call-center {display:grid;grid-template-columns:minmax(0,1fr) minmax(355px,52%);padding:0;overflow:hidden}
+.center-stage {
+  position:relative;isolation:isolate;min-height:410px;overflow:hidden;
+  background:radial-gradient(ellipse at 60% 36%,white,transparent 53%),
+    radial-gradient(ellipse at 0 100%,var(--tint),transparent 68%),
+    linear-gradient(152deg,var(--soft),var(--tint) 130%);
+  display:grid;place-items:center;
+}
+.center-stage iframe {position:absolute;inset:0;width:100%;height:100%;border:0}
+.stage-orbit,.stage-orbit::before,.stage-orbit::after {position:absolute;border:1px solid #ffffffab;border-radius:50%;pointer-events:none}
+.stage-orbit {width:82%;aspect-ratio:1;transform:rotate(-23deg);box-shadow:0 0 0 12px #ffffff2c}
+.stage-orbit::before,.stage-orbit::after {content:""}
+.stage-orbit::before {inset:27% -27%;transform:rotate(2deg)}
+.stage-orbit::after {inset:0;margin:auto auto 19% 10%;width:7px;height:7px;background:#fff;box-shadow:0 0 16px white}
+.stage-state {display:flex;flex-direction:column;align-items:center;gap:12px;z-index:1;color:var(--strong)}
+.stage-state > svg {width:34px;height:34px}
+.stage-views {position:absolute;left:16px;bottom:16px;display:flex;padding:3px;border-radius:20px;background:#fffffff0;box-shadow:0 2px 12px #34316a18}
+.stage-views button {min-height:30px;border:0;border-radius:18px;min-width:55px;padding:2px 10px;background:transparent;font-size:.86rem;color:var(--muted)}
+.stage-views button:hover {color:var(--strong);background:var(--soft)}
+.stage-views button[aria-pressed=true] {background:var(--accent);color:white}
+.center-console {min-width:0;display:flex;flex-direction:column;gap:18px;padding:clamp(20px,2.5cqw,30px)}
+.center-console > .spread h2 {font-size:1.5rem;line-height:1.25}
+.center-actions {margin-top:auto;border-top:1px solid var(--line);font-size:.93rem}
+.center-actions > .btn-row > button {flex:auto;padding-inline:9px;gap:6px}
+.center-actions > .hint,.center-actions > .notice {margin-top:12px}
+@container (max-width:680px) {
+  .card.call-center {grid-template-columns:minmax(0,1fr)}
+  .center-stage {min-height:0;height:clamp(242px,63cqw,330px)}
+  .stage-orbit {width:min(75%,300px)}
+  .center-console {gap:14px;padding:16px}
+  .stage-views {left:10px;bottom:10px}
+}

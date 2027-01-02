@@ -1,4 +1,5 @@
 import {canRegisterLogin} from '../../platform/runtime/desktop.mjs';
+import {backendLogin} from '../../platform/windows/login.mjs';
 import {parseArgs} from 'node:util';
 import {createHash} from 'node:crypto';
 import {isAbsolute,join,basename} from 'node:path';
@@ -57,10 +58,13 @@ export async function connectDesktop(client,options,{spawnNode=spawn,delay=sleep
   throw fault('timeout');
 }
 
-// Login is opt-in and has its own entry. Leave the previous launcher and its
-// rollback receipt alone, including profiles already managed by 2.x/3.0.
-export function loginControl({app,options,kind,platform=process.platform,exe=process.execPath}){
-  const supported=canRegisterLogin(kind,platform)&&!options.attach;
+// Independent profiles own a separate Electron login item. Migrated profiles
+// use only the selected backend's shortcut, never a second Electron entry.
+export function loginControl({app,shell,options,kind,entry,env,platform=process.platform,exe=process.execPath}){
+  const allowed=canRegisterLogin(kind,platform)&&!options.attach;
+  if(allowed&&kind!=='separate'&&(entry?.originalApp||options.app)&&shell?.readShortcutLink&&shell?.writeShortcutLink)
+    return backendLogin({shell,options,kind,entry,env});
+  const supported=allowed&&kind==='separate';
   const suffix=createHash('sha256').update(options.root.toLowerCase()).digest('hex').slice(0,16);
   const item={name:'DragonBot Preview '+suffix,path:exe,args:[join(projectRoot,'apps','desktop'),
     '--dragon-node='+options['dragon-node'],...cliArgs(options),'--background']};

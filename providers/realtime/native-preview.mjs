@@ -134,7 +134,7 @@ export async function liveClip(key,session,signal,{Socket,progress=()=>{}}={}){
   });
 }
 
-function wav(bytes,rate){
+export function wav(bytes,rate){
   const header=Buffer.alloc(44);
   header.write('RIFF');header.writeUInt32LE(bytes.length+36,4);header.write('WAVEfmt ',8);
   header.writeUInt32LE(16,16);header.writeUInt16LE(1,20);header.writeUInt16LE(1,22);

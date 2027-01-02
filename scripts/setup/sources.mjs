@@ -69,8 +69,6 @@ const routes=[
   ['https://releases.astral.sh/github/python-build-standalone/releases/download/',p=>
     [...github('https://github.com/astral-sh/python-build-standalone/releases/download/'+p),
       'https://github.com/astral-sh/python-build-standalone/releases/download/'+p]],
-  ['https://api.nuget.org/v3-flatcontainer/',p=>['https://mirrors.huaweicloud.com/artifactory/api/nuget/v3/nuget-remote/'+p,
-    'https://globalcdn.nuget.org/packages/'+p.split('/').at(-1)]],
   ['https://files.pythonhosted.org/packages/',p=>['https://mirrors.aliyun.com/pypi/packages/'+p,
     'https://mirrors.tuna.tsinghua.edu.cn/pypi/web/packages/'+p]],
   ['https://download-r2.pytorch.org/whl/',p=>['https://mirrors.aliyun.com/pytorch-wheels/'+p,

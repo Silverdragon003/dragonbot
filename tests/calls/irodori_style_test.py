@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 root = Path(__file__).resolve().parents[2]
-entry = root / 'voice' / 'live-irodori.py'
+entry = root / 'providers' / 'tts' / 'runtime' / 'live-irodori.py'
 with patch.object(sys, 'argv', [str(entry), str(root)]):
     worker = runpy.run_path(str(entry))
 delivery, style = worker['delivery'], worker['style']

@@ -48,7 +48,7 @@ export function Home(){
       <div className="welcome-content">
         <div className="presence"><Badge c={c}/></div>
         <h1>{c.name}</h1>
-        <p>{c.greeting||(sea?'我饿了~要吃白饭~':c.id==='astra'?'靠窗的位置，给你留着呢。':'今天想一起做点什么？')}</p>
+        <p>{c.greeting}</p>
         <div className="btn-row">
           {busy&&can('call')?<button className="primary" onClick={action('call')}><Phone/>查看通话</button>:
            ready&&can('call')&&!me.remote?<><button className="primary" onClick={()=>call('desktop-voice')}><Phone/>语音通话</button>

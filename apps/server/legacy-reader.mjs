@@ -6,27 +6,36 @@ import {basename,dirname,isAbsolute,join,posix,relative,resolve,sep} from 'node:
 import {isDeepStrictEqual} from 'node:util';
 import {parseCompanion} from '../../providers/profile.mjs';
 import {restoreFollowUps} from '../../core/memory/follow-ups.mjs';
-import {projectRoot} from '../../platform/paths.mjs';
+import {whale,templateFile} from '../../providers/presets.mjs';
 import {openProfiles} from './profiles.mjs';
 import {inventory} from './migration-snapshot.mjs';
 
 // These are complete *sets*, not an allowlist of interchangeable versions.
 // SHA-256 over the Git blobs, accepting Windows text checkouts too. Never
 // import a module, dot-source a script or run the launcher under --app.
+const originalMemory='524e8426f38903d819833c4123786a1da15d591a9e2e51ede4b9c0d1522f6e9e';
+const beforeRefactor={
+  'package.json':'748dd82218556882b1595a120f74a268697a9ecbe6f47d28069d1b68ec9e7b9a',
+  'desktop/panel.ps1':'e383dc31c078382b7aba42b45983fa7315b52a266700a4fe554bae1d16de54b2',
+  'desktop/companions.ps1':'714e6d79cf4778bb38eb6431eac429cdbce4950dbacd6d6164ae5cdfd5eb4233',
+  'src/bridge.mjs':'fbec949aff161cb634380d3ed0927505919b0a679745b61297938e93ed513fc2',
+  'src/chat/dialogue.mjs':'af2b262cafd9dc3e8437abb1a287ccc3748397fc1f8d05d27fda721c88674962',
+  'src/memory/memory.mjs':originalMemory
+};
 const releases={
   '2a783ae10fd725e101dd1f06b7e12b11d16bbee6':{ // v2.3.0
+    'src/memory/memory.mjs':originalMemory,
     'package.json':'259c50b77580d1da845f655d412a714b57acc31ad5821106c4fd842d45801968',
     'desktop/panel.ps1':'02a3a02faf5724aee9c0ee2bba0688bb9ad1d29ac9067792147dbfb595cf6bf8',
     'desktop/companions.ps1':'4a11ec40aabaaac11a8f171e4fc71675dc389dd3ab859176189172933f068f9a',
     'src/bridge.mjs':'324aaafa97f58c6041bba03dc34a0af0375ccec603aa612bfb4e92fe02297958',
     'src/chat/dialogue.mjs':'701501fe2153070d3f19898b3939e039cb5a3596b4d8df56b5539df2e359611a'
   },
-  '214e5a41324b4d6d21956874d0e91c23324c2925':{ // last main before dev/3.0
-    'package.json':'748dd82218556882b1595a120f74a268697a9ecbe6f47d28069d1b68ec9e7b9a',
-    'desktop/panel.ps1':'e383dc31c078382b7aba42b45983fa7315b52a266700a4fe554bae1d16de54b2',
-    'desktop/companions.ps1':'714e6d79cf4778bb38eb6431eac429cdbce4950dbacd6d6164ae5cdfd5eb4233',
-    'src/bridge.mjs':'fbec949aff161cb634380d3ed0927505919b0a679745b61297938e93ed513fc2',
-    'src/chat/dialogue.mjs':'af2b262cafd9dc3e8437abb1a287ccc3748397fc1f8d05d27fda721c88674962'
+  '214e5a41324b4d6d21956874d0e91c23324c2925':beforeRefactor,
+  'faf8816fa670046fc09a6f612c7ef79a5eccca35':{ // PR #13, same package.json as the previous main
+    ...beforeRefactor,
+    'src/chat/dialogue.mjs':'43a220f2005c1fd66a7255515fbca619e132c7f16d45a8dc46b1240f875e769d',
+    'src/memory/memory.mjs':'a3b8766e1dcb3fdc97c55cd0701faeec4f1f9f92acbdb7f85335ee0595f93c85'
   }
 };
 const common={
@@ -38,7 +47,6 @@ const common={
   'src/memory/guards.mjs':'da6a5597b071469cef4320bf2212142dcf9341c85e004f919ef24e48e5b882da',
   'src/subscription/options.mjs':'2c0b97b665822972e3e299664273e7efe4058c25cc3820a58b42bc9e75e76b93',
   'src/memory/vault.mjs':'351737f4f13eda256f89f861a5e55a7094535df6f38722e7e4c28245467fba1f',
-  'src/memory/memory.mjs':'524e8426f38903d819833c4123786a1da15d591a9e2e51ede4b9c0d1522f6e9e',
   'src/memory/follow-ups.mjs':'8e45647dd91401482a2212c23eee77181e3b3934b72f6975c318f47f7eeae702',
   'src/memory/recall.mjs':'a09324d45eab575f97b387780a306512a448cfaf0a62c58025d7589fe1ed0c5c'
 };
@@ -58,13 +66,17 @@ function baseline(app){
       files.set(path,text);
       return hash(text);
     }
-    const pkg=get('package.json');
-    const commit=Object.keys(releases).find(id=>releases[id]['package.json']===pkg);
-    check(commit);
-    for(const [path,digest] of Object.entries({...releases[commit],...common})){
-      if(path!=='package.json')check(get(path)===digest);
+    // Always match an entire reviewed build. Two builds may have the same
+    // package.json. Keep the exact bytes checked for the subsequent read.
+    for(const [path,digest] of Object.entries(common))check(get(path)===digest);
+    const actual=new Map();
+    for(const release of Object.values(releases)){
+      for(const path of Object.keys(release))if(!actual.has(path))actual.set(path,get(path));
     }
-    return {commit,files};
+    const matches=Object.keys(releases).filter(id=>
+      Object.entries(releases[id]).every(([path,digest])=>actual.get(path)===digest));
+    check(matches.length===1);
+    return {commit:matches[0],files};
   }catch{check(false,'migration-legacy');}
 }
 
@@ -75,7 +87,7 @@ async function readers(files){
   const urls=new Map();
   function url(name){
     if(urls.has(name))return urls.get(name);
-    check(Object.hasOwn(common,name)&&name.endsWith('.mjs'));
+    check((Object.hasOwn(common,name)||name==='src/memory/memory.mjs')&&name.endsWith('.mjs'));
     const source=files.get(name).replace(/from '(\.[^']+)'/g,(_,path)=>
       "from '"+url(posix.join(posix.dirname(name),path))+"'");
     const value='data:text/javascript;base64,'+Buffer.from(source).toString('base64');
@@ -154,8 +166,8 @@ function duplicate(copy,tmp){
   // Old books can contain the exact stock whale persona. Match the current
   // profile adapter's bundled fallback as well as the user's local override.
   mkdirSync(join(tmp,'prompts'),{mode:0o700});
-  for(const name of ['大肥鱼.md','大肥鱼语音.md']){
-    const file=join(projectRoot,'prompts',name);
+  for(const [field,name] of Object.entries(whale.sheets)){
+    const file=templateFile(whale.id,field);
     if(lstatSync(file,{throwIfNoEntry:false})?.isFile())
       copyFileSync(file,join(tmp,'prompts',name),constants.COPYFILE_EXCL);
   }

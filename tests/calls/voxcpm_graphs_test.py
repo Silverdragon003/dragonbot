@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
 
 root = Path(__file__).resolve().parents[2]
-entry = root / 'voice' / 'live-voxcpm.py'
+entry = root / 'providers' / 'tts' / 'runtime' / 'live-voxcpm.py'
 
 
 class VoxGraphsTest(unittest.TestCase):

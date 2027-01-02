@@ -40,7 +40,7 @@ function ack(c,item,action='played'){
 }
 
 test('real-time Chinese uses the dragon persona without native voice overrides or Japanese instructions',()=>{
-  const ctx={sugar:{id:'personal',prompt:'自选声音设定'},notes:[{text:'喜欢星星'}]};
+  const ctx={designed:{id:'personal',prompt:'自选声音设定'},notes:[{text:'喜欢星星'}]};
   const third=liveSession(ctx,'live-zh');
   assert.equal(third.model,'gpt-live-1.2');assert.equal(third.store,false);
   assert.equal(third.audio.output.voice,'marin');

@@ -1,0 +1,78 @@
+.call-sound {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:12px;
+  min-width:0;
+  container-type:inline-size;
+}
+.call-sound h2 {display:flex;align-items:center;gap:9px}
+.call-sound h2 .lucide {color:var(--accent);stroke-width:2.3}
+.call-sound .sound-modes {
+  display:grid;
+  grid-auto-flow:column;
+  grid-auto-columns:minmax(0,1fr);
+  align-items:stretch;
+  padding:4px;
+  gap:3px;
+  border-radius:11px;
+  background:color-mix(in srgb,var(--soft) 60%,#f2f4f8);
+}
+.sound-modes button {
+  min-height:34px;
+  padding:5px 2px;
+  border:0;
+  border-radius:8px;
+  background:transparent;
+  color:#59627c;
+}
+.sound-modes button[aria-pressed=true] {
+  color:var(--strong);
+  font-weight:650;
+  background:white;
+  box-shadow:0 1px 4px #2225521c,0 0 0 1px #22255206;
+}
+.call-sound .sound-field {display:grid;gap:6px;min-width:0}
+.call-sound .sound-field .spread {min-height:24px}
+.call-sound label {font-size:.9rem;font-weight:600}
+.call-sound .plain {font-size:.86rem;min-height:24px;padding:1px 4px}
+.call-sound .sound-choice {display:flex;gap:9px;min-width:0}
+.call-sound select {
+  flex:1;
+  font-size:1rem;
+  font-weight:400;
+  padding:7px 10px;
+  min-height:38px;
+  text-overflow:ellipsis;
+}
+.call-sound .sound-play {
+  color:var(--strong);
+  border-color:var(--tint);
+  font-size:.88rem;
+  min-width:100px;
+  min-height:36px;
+  flex:none;
+  padding:6px 10px;
+  gap:6px;
+}
+.call-sound .sound-play .lucide {width:14px;height:14px}
+.call-sound .sound-held {background:var(--soft)}
+.call-sound .sound-summary {
+  background:color-mix(in srgb,var(--soft) 48%,white);
+  padding:12px 14px;
+  border-radius:12px;
+}
+.sound-summary b {font-size:.9rem;color:var(--strong);margin-bottom:3px}
+.sound-summary p,.sound-summary small {font-size:.85rem;line-height:1.55;color:#606882}
+.call-sound .sound-status {display:flex;align-items:center;gap:10px}
+.sound-status:has(button,small:not(:empty)) {margin-top:11px}
+.call-sound .sound-status .sound-play {min-height:32px;padding-block:5px;border-radius:8px}
+.call-sound .sound-error {color:#a63046}
+@container (max-width:290px) {
+  .call-sound .sound-play {min-width:0;padding-inline:8px}
+  .call-sound .sound-summary {padding:11px}
+  .call-sound .sound-status {gap:8px}
+}
+@media (max-width:600px) {
+  .call-sound select {font-size:16px}
+  .call-sound .sound-play,.call-sound .sound-status .sound-play,.sound-modes button {min-height:40px}
+}

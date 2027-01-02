@@ -1,10 +1,12 @@
 import {createHash,randomUUID} from 'node:crypto';
-import {lstatSync,readFileSync,renameSync,unlinkSync,writeFileSync} from 'node:fs';
+import {readFileSync,renameSync,unlinkSync,writeFileSync} from 'node:fs';
 import {join,posix} from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
 import {openPrivateJson} from '../../platform/storage/vault.mjs';
 import {adoptProfiles,identityFile,openProfiles} from './profiles.mjs';
-import {capture,check,checkSnapshot,ensureBackup,fileDigest,inventory,isolatedCopy,locations} from './migration-snapshot.mjs';
+import {switchRecord,phases,opposite,active3} from './switch-record.mjs';
+import {check,locations} from './archive-paths.mjs';
+import {capture,checkSnapshot,ensureBackup,fileDigest,inventory,isolatedCopy} from './migration-snapshot.mjs';
 
 const hash=value=>createHash('sha256').update(value).digest();
 const legacy=/^data\/(?:companions\/([a-f0-9]{32})\/)?([^/]+)$/;
@@ -131,9 +133,7 @@ export async function rehearse(options){
   }catch(error){safeFailure(error);}
 }
 
-const phases=['locked','verified','activating','complete','cancelled'];
 const unfinished=row=>row&&['locked','verified','activating'].includes(row.phase);
-const opposite=to=>to==='3.0'?'2.x':'3.0';
 const expose=row=>{
   if(!row)return null;
   const {id,from,to,phase,startedAt,updatedAt,snapshot,pendingCalls,handoffPending,archiveId}=row;
@@ -147,21 +147,12 @@ function permission({authorized,locked,previousStopped,idle}={}){
 // changes an auto-start entry, schedules work or restores a backup itself.
 export function openSwitchJournal(options){
   const loc=locations(options),{protection,backupDir}=loc;
-  const file=join(backupDir,'switch.dpapi');
-  const scope=hash(JSON.stringify(['DragonBot/switch/v1',loc.kind,loc.root])).toString('hex');
+  const {read:load,file,scope}=switchRecord(loc);
   let lease;
   function read(){
-    const stat=lstatSync(file,{throwIfNoEntry:false});
-    if(!stat)return null;
-    check(stat.isFile()&&stat.nlink===1&&stat.size<=1024*1024,'migration-journal');
-    const bytes=protection.open(readFileSync(file));
-    try{
-      const row=decode(bytes);
-      check(row?.version===1&&row.scope===scope&&typeof row.id==='string'&&typeof row.lease==='string'&&
-        phases.includes(row.phase)&&['3.0','2.x'].includes(row.to)&&row.from===opposite(row.to),'migration-journal');
-      check(row.localRoot===loc.localRoot,'migration-path');
-      return row;
-    }finally{bytes.fill(0);}
+    const row=load();
+    if(row)check(row.localRoot===loc.localRoot,'migration-path');
+    return row;
   }
   function persist(row){
     ensureBackup(backupDir);
@@ -186,12 +177,21 @@ export function openSwitchJournal(options){
     check(['2.x','3.0'].includes(to)&&(!old||(old.phase==='complete'?old.to:old.from)!==to),'migration-direction');
     if(to==='2.x')checkArchive(old);
     return persist({version:1,id:randomUUID(),scope,localRoot:loc.localRoot,to,
-      ...(to==='2.x'?{archiveId:old.archiveId}:{}),
+      ...(to==='2.x'?{archiveId:old.archiveId,resourceRoot:old.resourceRoot}:{}),
       from:opposite(to),phase:'locked',startedAt:Date.now()});
   }
   function checkArchive(row){
     check(row?.archiveId,'migration-profile');
     openProfiles({...loc,portable:loc.kind==='portable',env:{},owner:row.archiveId});
+  }
+  function bindResources(resourceRoot,opts){
+    permission(opts);
+    const row=read();
+    check(loc.kind==='standard'&&active3(row),'migration-direction');
+    checkArchive(row);
+    check(!row.resourceRoot||!resourceRoot||row.resourceRoot===resourceRoot,'migration-path');
+    if(resourceRoot)check(locations({...loc,localRoot:resourceRoot}).localRoot===resourceRoot&&resourceRoot!==loc.localRoot,'migration-path');
+    return persist({...row,resourceRoot:resourceRoot||undefined});
   }
   function current(id,recover=false){
     const row=read();
@@ -234,5 +234,5 @@ export function openSwitchJournal(options){
   }
   const safe=fn=>(...args)=>{try{return fn(...args);}catch(error){safeFailure(error);}};
   return Object.freeze({read:safe(()=>expose(read())),begin:safe(begin),advance:safe(advance),
-    resume:safe(resume),cancel:safe(cancel)});
+    bindResources:safe(bindResources),resume:safe(resume),cancel:safe(cancel)});
 }

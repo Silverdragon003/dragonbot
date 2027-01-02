@@ -139,6 +139,15 @@ button.link-row:hover .tile,.call-card .tile {color:var(--accent);background:var
 .row-info small,.setting small {font-size:.84rem;margin-top:3px}
 .chev {color:#959cb6}
 .stack,.model-grid,.model-input,.compare {display:flex;flex-direction:column;gap:16px;min-width:0}
+.pet-settings .card-heading {margin-bottom:4px}
+.pet-settings .link-row {padding-block:12px}
+.pet-settings .link-row:last-child {padding-bottom:0}
+.pet-settings .link-row > select {width:min(40%,160px)}
+.pet-settings .pet-tools {border-top:1px solid #eceef5;padding-top:14px}
+.pet-settings form label {display:flex;justify-content:space-between;flex-wrap:wrap;font-weight:600}
+.pet-settings form input {width:min(100%,280px);font-weight:400}
+.pet-settings form {border-top:1px solid #eceef5;padding-top:14px}
+.pet-settings form .btn-row {justify-content:flex-end}
 .center {align-items:center;text-align:center}
 .btn-row,.spread,.credential,.heading,.card-heading {flex-wrap:wrap}
 .section-pad {padding-top:19px}
@@ -152,6 +161,8 @@ button.link-row:hover .tile,.call-card .tile {color:var(--accent);background:var
 .people .avatar {height:30px;width:30px;font-size:1rem}
 .people .avatar svg {width:21px;height:21px}
 .people .selected {color:var(--accent);background:var(--soft);border-color:var(--tint)}
+.profile-removal {border-top:1px solid var(--line);padding-top:16px}
+.profile-removal p {flex:1 1 240px}
 .segments {display:flex;align-items:center;align-self:flex-start;max-width:100%;padding:4px;background:#e9ebf5;border-radius:12px;gap:3px}
 .segments.wrap {flex-wrap:wrap}
 .segments button {border:none;background:transparent;color:#56617c;padding:7px 14px;min-height:35px}
@@ -165,6 +176,17 @@ button.link-row:hover .tile,.call-card .tile {color:var(--accent);background:var
 .model-grid {gap:12px}
 .model-row {display:grid;align-items:center;grid-template-columns:6em 1fr 1.35fr .65fr;gap:16px}
 .model-input {gap:5px}
+.model-choose {display:flex;align-items:center;gap:4px;min-width:0}
+.model-choose select {flex:1;text-overflow:ellipsis}
+.model-reads,.model-read {display:flex;align-items:center;gap:6px 18px;flex-wrap:wrap;min-width:0}
+.model-read {gap:6px}
+.model-read .plain,.model-read small {font-size:.84rem}
+.model-read .lucide {width:15px;height:15px}
+.model-read .problem {color:#aa374b}
+.model-results {max-height:min(45dvh,400px);overflow:auto;scrollbar-width:thin}
+.model-results button {display:flex;width:100%;justify-content:space-between;text-align:left;border-color:transparent;overflow-wrap:anywhere}
+.model-results button[aria-pressed=true] {background:var(--soft);color:var(--strong)}
+.model-results span {min-width:0}
 .credential {padding:16px 0}
 .setting > select {width:min(43%,290px)}
 .link-row > select {width:min(35%,112px);flex:none}
@@ -257,6 +279,8 @@ dialog.wide {width:min(790px,94vw)}
   .field-grid {gap:14px}
 }
 @media (max-width:600px) {
+  .link-row:has(.qq-actions) {flex-wrap:wrap}
+  .link-row .btn-row.qq-actions {flex-basis:100%;max-width:none;justify-content:flex-start}
   :root {--gutter:15px;font-size:14px}
   input,select,textarea {font-size:16px}
   .crumb {gap:7px}
@@ -286,6 +310,8 @@ dialog.wide {width:min(790px,94vw)}
   .heading h1 {font-size:1.5rem}
   .heading {align-items:flex-start}
   .heading:has(button) > div {flex:1}
+  .profile-actions {width:100%}
+  .profile-actions button {flex:auto}
   .btn-row.save button {flex:1}
   .credential .btn-row {width:100%;justify-content:end}
   .link-row .btn-row {max-width:9em;justify-content:end}

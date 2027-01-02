@@ -13,6 +13,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { createCaptions } from '../apps/desktop/captions.mjs';
 import { secureMedia } from '../apps/desktop/media.mjs';
+import { callMediaConsent } from '../apps/desktop/call-consent.mjs';
 
 const requireDesktop = createRequire(new URL('../apps/desktop/package.json', import.meta.url));
 const prefix = 'dragonbot-fake-media-';
@@ -61,6 +62,103 @@ async function waitUntil(check, message) {
   throw Error(message);
 }
 
+// Each request uses a fresh partition, renderer and consent reader. The real
+// isolated preload sees a trusted click; only the OS and the dialog are mocks.
+async function checkCallPermissions({dir,origin,BrowserWindow,session}) {
+  const confirmations = [];
+  const store = () => callMediaConsent(dir, {warn: () => assert.fail('test consent write failed')});
+  async function call(role, action, response = 0) {
+    const button = action === 'video' ? 'start' : action === 'retry' ? 'camera' : action;
+    const partition = session.fromPartition('call-check-' + randomUUID());
+    partition.webRequest.onBeforeRequest((details, done) => done({ cancel: !details.url.startsWith(origin + '/') }));
+    const window = new BrowserWindow({
+      show: false, skipTaskbar: true, focusable: false,
+      webPreferences: {
+        session: partition, sandbox: true, nodeIntegration: false, contextIsolation: true, devTools: false,
+        backgroundThrottling: false, additionalArguments: ['--db-role='+role],
+        preload: fileURLToPath(new URL('../apps/desktop/stage.js', import.meta.url))
+      }
+    });
+    const wc = window.webContents, execute = code => wc.executeJavaScript(code, true);
+    const electron = {
+      session, systemPreferences: { getMediaAccessStatus: () => 'granted' },
+      dialog: { async showMessageBox(_win,options) {
+        assert.ok(options.buttons.includes('允许并记住'));
+        confirmations.push(role + '/' + (options.message.includes('摄像头') ? 'camera' : 'microphone'));
+        return { response };
+      } }
+    };
+    const dispose = secureMedia({ electron, window, origin, allow: () => true, pet: role==='pet', consent: store() });
+    try {
+      await window.loadURL(origin + '/#permission-test');
+      const { x,y } = await execute(`(()=>{
+        const button=document.getElementById('${button}');
+        const video=${action==='video'};
+        if(video)document.getElementById('startIcon').setAttribute('href','#cam');
+        if(button.id==='camera')document.body.dataset.mode='active';
+        async function use(kind){
+          const stream=await navigator.mediaDevices.getUserMedia({audio:kind==='audio',video:kind==='video'});
+          const track=stream.getTracks()[0];
+          track.stop();
+          return /fake|virtual|synthetic/i.test(track.label)&&track.kind===kind&&track.readyState==='ended';
+        }
+        window.probe=new Promise(resolve=>button.onclick=async()=>{
+          if(button.id==='start')document.body.dataset.mode='dialing';
+          try {
+            // Emulate a camera rejecting the preferred capture constraints.
+            if(${action==='retry'}){
+              try {
+                const bad=await navigator.mediaDevices.getUserMedia({video:{width:{exact:99999}}});
+                bad.getTracks().forEach(t=>t.stop());
+                return resolve('unexpected constraints');
+              } catch(err){ if(err.name!=='OverconstrainedError')throw err; }
+            }
+            const first=await use(button.id==='camera'?'video':'audio');
+            if(button.id==='start')document.body.dataset.mode='active';
+            resolve(first&&(!video||await use('video')));
+          } catch(e) { resolve(e.name); }
+        });
+        const bounds=button.getBoundingClientRect();
+        return { x:bounds.left+6, y:bounds.top+6 };
+      })()`);
+      wc.debugger.attach('1.3');
+      try {
+        for (const type of ['mousePressed','mouseReleased'])
+          await wc.debugger.sendCommand('Input.dispatchMouseEvent',{type,x,y,button:'left',clickCount:1});
+      } finally { wc.debugger.detach(); }
+      assert.equal(await execute('window.probe'),true,'virtual capture via '+role+'/'+action);
+      for (const kind of ['audio','video']) assert.equal(await execute(`navigator.mediaDevices.getUserMedia({${kind}:true}).then(stream=>{
+        stream.getTracks().forEach(t=>t.stop());
+        return 'unexpected';
+      },err=>err.name)`),'NotAllowedError','a previous click cannot start a second capture');
+      assert.equal(window.isVisible(),false);
+    } finally { dispose(); window.destroy(); }
+  }
+  assert.equal(store().remembered('microphone'),false);
+  await call('call','start',2);
+  assert.equal(store().remembered('microphone'),true);
+  assert.equal(store().remembered('camera'),false);
+  await call('pet','start');
+  await call('pet','listMics');
+  await call('pet','camera',2);
+  await call('call','video');
+  await call('call','camera');
+  await call('pet','camera');
+  assert.deepEqual(confirmations,['call/microphone','pet/camera']);
+  const firstPass=confirmations.splice(0);
+  store().forget('microphone');
+  await call('pet','start',1);
+  assert.equal(store().remembered('microphone'),false);
+  await call('pet','listMics',2);
+  await call('call','start');
+  store().forget('camera');
+  await call('call','video',2);
+  await call('pet','camera');
+  await call('pet','retry');
+  assert.deepEqual(confirmations,['pet/microphone','pet/microphone','call/camera']);
+  return {firstPass,afterReset:confirmations};
+}
+
 async function run({ app, BrowserWindow, session }) {
   const dir = verifyIsolation(app);
   app.setPath('userData', dir);
@@ -74,7 +172,9 @@ async function run({ app, BrowserWindow, session }) {
       'Permissions-Policy': 'camera=(self), microphone=(self), display-capture=(self)',
       'Content-Security-Policy': "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
     });
-    res.end('<!doctype html><button id="shareScreen">Select</button>');
+    res.end('<!doctype html><body data-device="desktop" data-mode="ready"><button id="shareScreen">Select</button>'+
+      '<button id="start"><span id="startIcon">Start</span></button><button id="camera" aria-pressed="false">Camera</button>'+
+      '<details id="desktopDevices" open><summary>Devices</summary><button id="listMics">List</button></details>');
   }).listen(0, '127.0.0.1');
   await once(server, 'listening');
   const origin = 'http://127.0.0.1:' + server.address().port;
@@ -211,10 +311,11 @@ async function run({ app, BrowserWindow, session }) {
     'Caption still retained hidden text');
   window.destroy();
   assert.ok(overlay.isDestroyed());
+  const callPermissions = await checkCallPermissions({dir,origin,BrowserWindow,session});
   server.closeAllConnections();
   await new Promise(done => server.close(done));
   writeFileSync(join(dir, 'result.json'), JSON.stringify({ ok: true, electron: process.versions.electron,
-    virtualTracks: tracks, confirmations, preflight, syntheticSelection: selected, screenCaptured: false,
+    virtualTracks: tracks, confirmations, callPermissions, preflight, syntheticSelection: selected, screenCaptured: false,
     hiddenCaptionPixels: size }));
 }
 

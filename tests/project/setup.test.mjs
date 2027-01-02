@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import {existsSync,linkSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
 import {join,dirname,resolve,relative} from 'node:path';
 import {tmpdir} from 'node:os';
+import {zipSync} from 'fflate';
 import {applyOptions,menu,menuChoice,parseArgs} from '../../scripts/setup.mjs';
 import {installAsrFiles,installComponent} from '../../scripts/setup/components.mjs';
+import {electronReady,installBase,supportedNode,webReady} from '../../scripts/setup/desktop.mjs';
 import {contained,download,save,sha256} from '../../scripts/setup/files.mjs';
-import {installDeps} from '../../scripts/setup/npm.mjs';
+import {installDeps,prepareEmbedding} from '../../scripts/setup/npm.mjs';
 import {linkRvc} from '../../scripts/setup/rvc.mjs';
 import {chineseVoiceStatus,installTts,modelFiles} from '../../scripts/setup/tts.mjs';
 import {readVoicePaths,referenceFor} from '../../providers/tts/voice-paths.mjs';
@@ -19,10 +21,24 @@ function scratch(t){
   return root;
 }
 const put=(file,bytes='data')=>{mkdirSync(dirname(file),{recursive:true});writeFileSync(file,bytes);};
+
+test('全新安装只保留当前系统和架构的 ONNX 二进制，缺少本机文件时保留整包',t=>{
+  for(const [os,arch] of [['win32','x64'],['linux','arm64'],['darwin','x64']]){
+    const stage=scratch(t),bin=join(stage,'node_modules','onnxruntime-node','bin','napi-v6');
+    const other=arch==='x64'?'arm64':'x64';
+    for(const name of ['win32','linux','darwin'])put(join(bin,name,other,'onnxruntime_binding.node'));
+    prepareEmbedding(stage,os,arch);
+    assert.equal(readdirSync(bin).length,3);
+    put(join(bin,os,arch,'onnxruntime_binding.node'));
+    prepareEmbedding(stage,os,arch);
+    assert.deepEqual(readdirSync(bin),[os]);
+    assert.deepEqual(readdirSync(join(bin,os)),[arch]);
+  }
+});
 const answers=(...lines)=>menu(async()=>lines.shift()??null);
 
 test('直接回车和 --default 无需路径，自动安装两位形象及 SenseVoice，跳过 TTS 和 Qwen',async()=>{
-  const keys=['memory','preview','phone','ffmpeg','silver','asr','whale'];
+  const keys=['memory','phone','ffmpeg','silver','asr','whale'];
   for(const plan of [await answers(''),await answers('D'),parseArgs(['--default'])]){
     assert.deepEqual([...plan.selected],keys.map(key=>[key,[]]));
   }
@@ -44,7 +60,7 @@ test('基础安装、检查与退出均不选组件，单选或多选仍可按�
   assert.deepEqual(await answers('C'),{check:true});
   assert.deepEqual(await answers('q'),{cancel:true});
   assert.deepEqual(await answers(),{cancel:true});
-  assert.deepEqual([...menuChoice('5，6 7、8 8').selected.keys()],['memory','preview','phone','ffmpeg']);
+  assert.deepEqual([...menuChoice('5，7、8 8').selected.keys()],['memory','phone','ffmpeg']);
   assert.deepEqual([...menuChoice('10').selected.keys()],['asr']);
   assert.deepEqual([...parseArgs(['--asr']).selected.keys()],['asr']);
   assert.deepEqual([...menuChoice('11').selected.keys()],['whale']);
@@ -68,10 +84,10 @@ test('基础安装、检查与退出均不选组件，单选或多选仍可按�
   assert.deepEqual([...parseArgs(['--breeze-int4','量化目录']).selected],int4);
   assert.deepEqual([...(await answers('I','量化目录')).selected],int4);
 });
-test('菜单 1–4 与 1234 选择相同的四个模型，5–11 对应默认组件',async()=>{
+test('菜单 1–4 与 1234 选择相同的四个模型，5、7–11 对应默认组件',async()=>{
   const models=['breeze-int4','breeze','ja','qwen-asr'];
   const standard=[...menuChoice('').selected.keys()];
-  assert.deepEqual([...menuChoice('5 6 7 8 9 10 11').selected.keys()],standard);
+  assert.deepEqual([...menuChoice('5 7 8 9 10 11').selected.keys()],standard);
   assert.deepEqual([...(await answers('1 2 3 4','Y')).selected.keys()],models);
   assert.deepEqual([...(await answers('1234','Y')).selected.keys()],models);
   assert.deepEqual([...(await answers('1234','')).selected.keys()],['qwen-asr']);
@@ -81,6 +97,9 @@ test('旧版参数提示迁移，菜单和命令行都不会误装其他引擎',
   for(const args of [['--zh'],['--default','--zh','--ja'],['--source','offline','--zh']])
     assert.throws(()=>parseArgs(args),/--zh 已停用.*--breeze.*--ja/);
   assert.throws(()=>menuChoice('D 123'),/编号已调整/);
+  assert.throws(()=>menuChoice('6'),/已停用.*Electron/);
+  for(const args of [['--preview'],['--default','--preview-from','旧安装包']])
+    assert.throws(()=>parseArgs(args),/已停用.*Electron/);
   const lines=[];
   t.mock.method(console,'log',(...args)=>lines.push(args.join(' ')));
   const plan=await answers('D 1234','Y');
@@ -141,19 +160,19 @@ test('安装本地语音必须明确确认，拒绝只跳过语音，取消拖�
   assert.deepEqual([...plan.selected],[['cubism',[resolve('SDK 包.zip')]],['rvc',[resolve('已有 RVC')]]]);
 });
 test('命令行拒绝不完整或未知选项，不把路径当命令',()=>{
-  const plan=parseArgs(['--memory-from','bge','--preview-from','a.nupkg','--rvc','RVC & 目录','--ja','--repair']);
+  const plan=parseArgs(['--memory-from','bge','--rvc','RVC & 目录','--ja','--repair']);
   assert.equal(plan.repair,true);
-  assert.deepEqual([...plan.selected],[['memory',[resolve('bge')]],['preview',[resolve('a.nupkg')]],['rvc',[resolve('RVC & 目录')]],['ja',[]]]);
+  assert.deepEqual([...plan.selected],[['memory',[resolve('bge')]],['rvc',[resolve('RVC & 目录')]],['ja',[]]]);
   assert.deepEqual(parseArgs(['--check']),{check:true});
   for(const args of [['--check','--zh'],['--basic','--ja'],['--rvc'],['--silver','a'],['--rvc','--ja'],['--all'],['--ja','--ja'],['--default','--default']])
     assert.throws(()=>parseArgs(args));
 });
 test('一项安装失败不会吞掉错误或阻止后一项',async()=>{
-  const results=await applyOptions(menuChoice('5 6').selected,{},async key=>{
+  const results=await applyOptions(menuChoice('5 7').selected,{},async key=>{
     if(key==='memory')throw Error('网络中断');
-    return '预览可用';
+    return '隧道可用';
   });
-  assert.deepEqual(results.map(r=>[r.key,r.ok,r.detail]),[['memory',false,'网络中断'],['preview',true,'预览可用']]);
+  assert.deepEqual(results.map(r=>[r.key,r.ok,r.detail]),[['memory',false,'网络中断'],['phone',true,'隧道可用']]);
 });
 test('下载中断只留临时文件，重试续传，成功后校验复用',async t=>{
   const file=join(scratch(t),'cache','weights.bin');
@@ -202,6 +221,59 @@ test('npm 失败时保留原依赖，清理临时目录',async t=>{
   assert.deepEqual(readdirSync(join(local,'setup')),[]);
 });
 
+test('基础安装检查 Node 22.13，构建管理页并在替换桌面依赖之前校验运行库',async t=>{
+  for(const version of ['20.19.0','22.12.9'])assert.equal(supportedNode(version),false);
+  for(const version of ['22.13.0','24.0.0'])assert.equal(supportedNode(version),true);
+  const root=scratch(t),local=join(root,'local'),web=join(root,'apps','web'),desktop=join(root,'apps','desktop');
+  const version='1.2.3',archive='electron-v'+version+'-win32-x64.zip',cached=join(local,'downloads',archive);
+  const zip=zipSync({version:Buffer.from(version),'electron.exe':Buffer.from('fixture'),
+    'icudtl.dat':Buffer.from('icu'),'resources.pak':Buffer.from('data'),'ffmpeg.dll':Buffer.from('dll')});
+  put(cached,zip);
+  const source=process.env.DRAGONBOT_SOURCE;
+  process.env.DRAGONBOT_SOURCE='offline';
+  t.after(()=>{
+    if(source===undefined)delete process.env.DRAGONBOT_SOURCE;
+    else process.env.DRAGONBOT_SOURCE=source;
+  });
+  for(const [dir,name] of [[root,'server'],[web,'web'],[desktop,'desktop']]){
+    const pkg=dir===desktop?{name,devDependencies:{electron:version}}:{name};
+    put(join(dir,'package.json'),JSON.stringify(pkg));
+    put(join(dir,'package-lock.json'),JSON.stringify({packages:{'':pkg}}));
+  }
+  put(join(web,'build.mjs'),`import {mkdirSync,writeFileSync} from 'node:fs';
+    mkdirSync('dist',{recursive:true});
+    for(const file of ['index.html','app.js','app.css','icon.ico'])writeFileSync('dist/'+file,'built');`);
+  const calls=[];
+  const npm={async exec(args,stage,lock){
+    assert.equal(args[0],'ci');
+    const name=lock.packages[''].name;
+    calls.push(name);
+    put(join(stage,'node_modules','.package-lock.json'),JSON.stringify(lock));
+    if(name==='desktop'){
+      const home=join(stage,'node_modules','electron');
+      put(join(home,'package.json'),JSON.stringify({version}));
+      put(join(home,'checksums.json'),JSON.stringify({[archive]:sha256(zip)}));
+    }
+  }};
+  assert.equal(webReady(web),false);
+  assert.equal(electronReady(desktop),false);
+  await installBase(root,npm,local);
+  assert.deepEqual(calls,['server','web','desktop']);
+  assert.ok(webReady(web)&&electronReady(desktop));
+  put(join(web,'dist','app.js'),'outdated');
+  await installBase(root,npm,local);
+  assert.equal(readFileSync(join(web,'dist','app.js'),'utf8'),'built');
+  assert.equal(calls.length,3);
+  put(cached,'damaged');
+  await assert.rejects(installBase(root,npm,local,true),/校验失败/);
+  assert.ok(electronReady(desktop));
+  put(join(desktop,'node_modules','electron','path.txt'),'other.exe');
+  assert.equal(electronReady(desktop),false);
+  put(cached,zip);
+  await installBase(root,npm,local);
+  assert.ok(electronReady(desktop));
+});
+
 function fakeRvc(root){
   const home=join(root,'RVC with 中文');
   for(const key of ['runtime/python.exe','infer/rtrvc.py','infer/hubert.py','infer/rmvpe.py','tools/cuda_graph.py',
@@ -248,9 +320,10 @@ test('RVC 目录不全、无模型、已有配置损坏时不改动配置',t=>{
 });
 test('中日语模型互不串用，锁文件没有本机路径，所有文件都有固定来源和摘要',t=>{
   const root=scratch(t);
-  for(const lang of ['zh','ja','breeze','breeze-int4']){
+  assert.throws(()=>modelFiles(root,'zh'),/未知语音语言/);
+  for(const lang of ['ja','breeze','breeze-int4']){
     const list=modelFiles(root,lang);
-    assert.equal(list.length,{zh:7,ja:13,breeze:14,'breeze-int4':13}[lang]);
+    assert.equal(list.length,{ja:13,breeze:14,'breeze-int4':13}[lang]);
     assert.equal(new Set(list.map(f=>f.file)).size,list.length);
     assert.equal(new Set(list.filter(f=>f.ref).map(f=>f.ref)).size,lang==='ja'?3:0);
     if(lang==='breeze-int4'){
@@ -267,7 +340,7 @@ test('中日语模型互不串用，锁文件没有本机路径，所有文件�
       assert.match(record.hash,/^[a-f0-9]{64}$/);
       assert(record.size>0);
       assert.equal(record.url.includes('BreezeBlue/Breeze-TTS-2'),lang==='breeze');
-      assert(relative(root,record.file).startsWith({zh:'models',ja:'cache',breeze:'BreezeTTS-2','breeze-int4':'BreezeTTS-2-INT4'}[lang]));
+      assert(relative(root,record.file).startsWith({ja:'cache',breeze:'BreezeTTS-2','breeze-int4':'BreezeTTS-2-INT4'}[lang]));
     }
     const lock=readFileSync(new URL('../../scripts/setup/requirements-'+(lang==='breeze-int4'?'breeze':lang)+'.txt',import.meta.url),'utf8').trim().split(/\r?\n/);
     for(const pin of lock)assert.match(pin,/^[\w.-]+(?:==[\w.+-]+| @ https:\/\/download-r2\.pytorch\.org\/whl\/cu130\/[^ ]+) --hash=sha256:[a-f0-9]{64}$/);
@@ -321,7 +394,7 @@ test('已安装的自定义 TTS 不被接管，不执行自定义 Python',async 
   put(join(home,'VoxCPM','.venv','Scripts','python.exe'),'existing');
   put(join(home,'VoxCPM','src','voxcpm','__init__.py'),'');
   const before=readdirSync(home,{recursive:true});
-  await assert.rejects(installTts(local,'zh'),/未覆盖/);
+  await assert.rejects(installTts(local,'zh'),/未知语音语言/);
   await assert.rejects(installTts(local,'ja'),/已保留/);
   assert.deepEqual(readdirSync(home,{recursive:true}),before);
   assert.deepEqual(readdirSync(local),['config.json']);

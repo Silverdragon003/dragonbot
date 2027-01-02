@@ -24,8 +24,7 @@ const desktopFiles=new Set(['scripts/desktop.mjs','scripts/call-fixture.mjs','sc
   'scripts/check-desktop-media.mjs','docs/3.0-桌面预览.md']);
 function selected(path,kind){
   if(kind==='container'&&path.endsWith('.ps1'))return false;
-  if(/^(apps\/(?:call|server)|assets|core|platform|plugins|prompts|providers|sdk|skills|src|voice)\//.test(path)||shared.has(path))return true;
-  if(kind!=='container'&&path==='desktop/shortcuts.ps1')return true;
+  if(/^(apps\/(?:call|server)|assets|core|platform|plugins|presets|providers|sdk)\//.test(path)||shared.has(path))return true;
   return kind==='desktop'&&(path.startsWith('apps/desktop/')||desktopFiles.has(path));
 }
 
@@ -111,7 +110,7 @@ async function compile(source){
   const temp=mkdtempSync(join(realpathSync.native(tmpdir()),'db3-web-build-'));
   try{
     for(const [path,bytes] of source){
-      if(path.startsWith('apps/web/')||path==='assets/astra.ico')write(temp,path,bytes);
+      if(path.startsWith('apps/web/')||path.startsWith('sdk/')||path==='assets/astra.ico')write(temp,path,bytes);
     }
     const {buildManagement}=await import('../apps/web/build.mjs');
     await buildManagement(join(temp,'out'),join(temp,'apps/web'));

@@ -1,16 +1,15 @@
+import {astra,stockPreset,behavior} from './presets.mjs';
 import {join} from 'node:path';
 import {limits} from '../core/memory/context.mjs';
 import {looksSecret} from '../core/memory/guards.mjs';
-import {validWindow,subscriptionBudget,subscriptionEfforts,apiEfforts} from './subscription/options.mjs';
+import {subscriptionBudget} from './subscription/options.mjs';
+import {defaultModel,deepseekModels,flash,deepseekWindow,deepseekEfforts,apiEfforts,subscriptionEfforts,
+  services,validWindow,defaultAux} from '../sdk/model-routes.mjs';
+export {defaultModel,deepseekModels,flash,deepseekWindow};
 
-export const primary='astra';
-export const defaultModel='gpt-6.3-astra';
+export const primary=astra.id;
 export const officialEndpoint='https://api.openai.com/v1';
 export const deepseekEndpoint='https://api.deepseek.com';
-export const flash='deepseek-flash';
-export const deepseekWindow=1048576;
-export const deepseekModels=[flash,'deepseek-v4-pro'];
-const deepseekEfforts=['none','low','high','max'];
 const idPattern=/^[a-f0-9]{32}$/;
 const plain=(value,max)=>typeof value==='string'&&value.length<=max&&value.isWellFormed()&&
   !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value)&&!looksSecret(value);
@@ -34,14 +33,12 @@ export function endpointOf(protocol,value){
 // This public description never carries credentials. Every QQ bridge is a
 // separate process and reads one profile exactly once, before going online.
 export function parseCompanion(settings={}){
-  const {id=primary,name='Astra',personality='',voiceStyle='',window=0,avatar='',
+  const {id=primary,name=astra.profile.name,personality='',voiceStyle='',window=0,avatar='',
     protocol=settings.chatSource==='deepseek'?'deepseek':'openai',
     chatSource=protocol==='deepseek'?'deepseek':protocol==='openai'?'api':'custom',
     model=chatSource==='deepseek'?flash:defaultModel,callSource=chatSource==='deepseek'?'deepseek':'api',
     localAsr=callSource==='deepseek'||callSource==='custom',
-    // Before the third selector existed, Live API delegated to the chat
-    // transport and Live subscription delegated to the subscription.
-    auxSource=callSource==='api'?chatSource:callSource,
+    auxSource=defaultAux(chatSource,callSource),
     subscriptionChatModel='',subscriptionCallModel='',subscriptionWindow=0,
     subscriptionChatEffort='low',subscriptionCallEffort='low',
     apiChatEffort=chatSource==='deepseek'?'none':'',apiCallEffort=auxSource==='deepseek'?'none':'',
@@ -50,7 +47,7 @@ export function parseCompanion(settings={}){
     voiceEffort=callSource==='deepseek'?'none':callSource==='subscription'?subscriptionChatEffort:'',
     auxModel=auxSource==='deepseek'?flash:auxSource==='custom'&&chatSource==='custom'?model:''}=settings;
   const sources=[chatSource,callSource,auxSource];
-  if(!sources.every(source=>['api','subscription','custom','deepseek'].includes(source))||
+  if(!sources.every(source=>services.includes(source))||
      ![subscriptionChatModel,subscriptionCallModel,voiceModel,auxModel].every(id=>id===''||modelId(id)))throw Error('profile');
   if((chatSource==='deepseek')!==(protocol==='deepseek')||
      (chatSource==='custom')!==['responses','chat'].includes(protocol))throw Error('profile');
@@ -75,7 +72,7 @@ export function parseCompanion(settings={}){
      !modelId(model)||
      typeof avatar!=='string'||!['','silver','whale','off'].includes(avatar)&&!/^[a-f0-9]{64}$/.test(avatar))throw Error('profile');
   // A custom avatar or display name alone never grants access to a preset's files.
-  const promptPreset=id===primary?(name.trim()==='Astra'?'astra':''):settings.promptPreset==='whale'?'whale':'';
+  const promptPreset=stockPreset({id,name,promptPreset:settings.promptPreset});
   const legacy=promptPreset==='astra'&&!personality.trim();
   return Object.freeze({id,name:name.trim(),legacy,promptPreset,personality:personality.trim(),voiceStyle:voiceStyle.trim(),
     protocol,model,window,avatar,chatSource,callSource,auxSource,localAsr,subscriptionChatModel,subscriptionCallModel,
@@ -84,6 +81,7 @@ export function parseCompanion(settings={}){
     endpoint,customProtocol,customEndpoint});
 }
 export let companion=parseCompanion();
+export const traits=()=>behavior(companion);
 let loaded=false;
 export function installCompanion(settings){
   if(loaded)throw Error('profile already active');

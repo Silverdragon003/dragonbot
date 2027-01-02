@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
-import {copyFileSync,existsSync,linkSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,
+import {existsSync,linkSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,
   rmSync,unlinkSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {basename,dirname,join} from 'node:path';
@@ -114,7 +114,7 @@ if(exported){
       const result=await rehearse({...ctx,async verify(copy){
         active(copy.root).save({...data}); // write fresh GCM bytes with the 3.x writer
         const before=contents(copy),report=await legacy(copy);
-        assert.match(report.commit,/^(?:214e5a4|2a783ae)[0-9a-f]{33}$/);
+        assert.match(report.commit,/^(?:214e5a4|2a783ae|faf8816)[0-9a-f]{33}$/);
         assert.deepEqual(report,{ok:true,version:'2.3.0',commit:report.commit,companions:2,
           memories:3,turns:1,pendingCalls:1});
         assert.deepEqual(contents(copy),before);
@@ -154,9 +154,16 @@ if(exported){
     writeFileSync(helper,original);
     assert.ok(createLegacyReader(ctx));
     if(other){
-      const name='src/chat/dialogue.mjs';
-      copyFileSync(join(other,name),join(ctx.app,name));
-      assert.throws(()=>createLegacyReader(ctx),{code:'migration-legacy'});
+      // Even if both builds identify as 2.3.0 with identical package
+      // metadata, mixing only one changed module must fail in either direction.
+      for(const name of ['src/chat/dialogue.mjs','src/memory/memory.mjs']){
+        const target=join(ctx.app,name),saved=readFileSync(target),peer=readFileSync(join(other,name));
+        if(saved.toString().replaceAll('\r\n','\n')===peer.toString().replaceAll('\r\n','\n'))continue;
+        writeFileSync(target,peer);
+        assert.throws(()=>createLegacyReader(ctx),{code:'migration-legacy'});
+        writeFileSync(target,saved);
+        assert.ok(createLegacyReader(ctx));
+      }
     }
   });
 }

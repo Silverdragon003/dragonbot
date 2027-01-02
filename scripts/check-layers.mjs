@@ -54,8 +54,6 @@ for(const file of files){
       edges.get(file).add(target);
     }
     const to=target.split('/')[0];
-    // The optional embedding environment has an existing 2.x install path.
-    if(file==='providers/embedding/encoder.mjs'&&target==='src/memory/engine/runtime.mjs')return;
     if(layers[from]&&!layers[from].includes(to))report(node,'forbidden dependency on '+target);
     if(target.startsWith('plugins/bilibili/')&&!file.startsWith('plugins/bilibili/')&&
        !(file==='apps/server/bridge.mjs'&&dynamic))report(node,'Bilibili must remain removable');
@@ -85,6 +83,8 @@ for(const entry of startup){
   if(!files.has(entry))errors.push('missing startup module: '+entry);
   if(qqSdk.has(entry))errors.push('loads QQ SDK before binding: '+entry);
   if(entry.startsWith('plugins/bilibili/'))errors.push('loads optional plugin at startup: '+entry);
+  if(/^apps\/server\/(?:migration(?:-snapshot)?|resources|handoff|legacy-reader)\.mjs$/.test(entry))
+    errors.push('loads offline migration tools at startup: '+entry);
   for(const next of edges.get(entry)??[])startup.add(next);
 }
 const isolated=audit();

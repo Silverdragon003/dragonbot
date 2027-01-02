@@ -19,6 +19,7 @@ const help=[
   '  node scripts/dragonbot.mjs start-companion|stop-companion --root 数据目录 --id 伙伴ID',
   '  node scripts/dragonbot.mjs rehearse --root 数据目录 [--app 原版目录]',
   '  node scripts/dragonbot.mjs switch|rollback|recover|cancel --root 旧档目录 --app 原版目录 --confirm',
+  '  node scripts/dragonbot.mjs detach|reattach --root 已接管的标准档案 --app 原版目录 --confirm',
   '旧档切换前请先正常退出原程序。--online 允许连接已配置的服务，--handoff 明确交还待整理的通话。'
 ].join('\n');
 const hints={
@@ -30,7 +31,10 @@ const hints={
   notLegacy:'请选择已存在的正确档案，独立档案不需要切换。',noSwitch:'没有对应的切换记录。',
   keyExists:'密钥文件已存在，未覆盖。请使用原密钥。',windowsKey:'Windows 使用当前用户的 DPAPI，不需要单独生成主密钥。',
   'migration-profile':'这份档案与已接管的伙伴记录不符。请核对数据目录、伙伴册和切换记录，保留现有文件。',
-  'migration-legacy':'请检查 --app 指向的完整安装目录。支持 v2.3.0 发布版或 214e5a4 基线的原版读档文件。',
+  'migration-legacy':'请检查 --app 指向的完整安装目录。支持 v2.3.0、214e5a4 和 faf8816 的整套原版读档文件。',
+  'migration-resource-conflict':'3.0 的本地文件与原版不同。请先备份并核对冲突，未覆盖已有设置。',
+  'migration-config':'请检查原安装目录的 local/config.json 格式和语音路径。',
+  'migration-voice-path':'语音环境位于原安装目录中，或相对路径会指向别处。请改用独立安装的语音目录及其绝对路径。',
   'migration-legacy-read':'副本未通过原版读回检查，未切换。请检查原安装和数据兼容性。',
   'migration-pending-invalid':'旧版无法恢复部分挂断整理任务。请先在当前版本处理完，再重试。',
   'migration-verifier':'副本无法通过离线读写检查，请检查旧版环境和档案。',
@@ -61,7 +65,7 @@ export async function run(args,{print=value=>console.log(typeof value==='string'
     initializeMasterKey({root:location.root});
     return print('已生成独立主密钥。请将它与档案分开备份，丢失后不能恢复记忆。');
   }
-  if(['rehearse','switch','rollback','recover','cancel'].includes(action))return print(await transition(options));
+  if(['rehearse','switch','rollback','recover','cancel','detach','reattach'].includes(action))return print(await transition(options));
   if(['status','stop','start-companion','stop-companion'].includes(action))
     return print(await sendControl({root},{action,id}));
   if(['web','web-off','remote-on','remote-off','devices','pair','approve','revoke'].includes(action)){

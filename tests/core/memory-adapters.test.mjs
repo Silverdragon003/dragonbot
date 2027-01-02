@@ -1,8 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,writeFileSync,rmSync} from 'node:fs';
+import {copyFileSync,mkdirSync,mkdtempSync,readFileSync,writeFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {pathToFileURL} from 'node:url';
 import {createMemoryEditor} from '../../platform/storage/editor.mjs';
 import {createRecall} from '../../providers/embedding/recall.mjs';
 import {initial} from '../../core/memory/memory.mjs';
@@ -29,6 +30,35 @@ test('the existing import entry reads the selected document again and never trus
   writeFileSync(file,text);
   assert.equal(edit(data,apply,1,change=>{Object.assign(data,change);}).result,'ok');
   assert.deepEqual(data.notes,[{text:'喜欢海边看日出',pinned:false}]);
+});
+
+test('BGE loads only the 3.0 installation and fails closed on missing or mismatched packages',async t=>{
+  const root=mkdtempSync(join(tmpdir(),'dragonbot-bge-'));
+  t.after(()=>rmSync(root,{recursive:true,maxRetries:3}));
+  const current=join(root,'providers','embedding'),legacy=join(root,'src','memory','engine');
+  mkdirSync(current,{recursive:true});
+  for(const file of ['runtime.mjs','package.json'])
+    copyFileSync(new URL('../../providers/embedding/'+file,import.meta.url),join(current,file));
+  const {dependencies}=JSON.parse(readFileSync(join(current,'package.json'),'utf8'));
+  const runtime=pathToFileURL(join(current,'runtime.mjs'));
+  function install(folder,name,marker,version=dependencies[name]){
+    const dir=join(folder,'node_modules',name);
+    mkdirSync(dir,{recursive:true});
+    writeFileSync(join(dir,'package.json'),JSON.stringify({version}));
+    writeFileSync(join(dir,'index.js'),'module.exports='+JSON.stringify({Tokenizer:marker,Tensor:marker}));
+  }
+  const tokenizer='@huggingface/tokenizers',onnx='onnxruntime-node';
+  install(legacy,tokenizer,'old');
+  install(legacy,onnx,'old');
+  await assert.rejects(import(runtime+'?legacy'),{code:'ENOENT'});
+  install(current,tokenizer,'new');
+  await assert.rejects(import(runtime+'?incomplete'),{code:'ENOENT'});
+  install(current,onnx,'new','0.0.0');
+  await assert.rejects(import(runtime+'?stale'),/版本不兼容/);
+  install(current,onnx,'new');
+  const ready=await import(runtime+'?ready');
+  assert.equal(ready.Tokenizer,'new');
+  assert.equal(ready.Tensor,'new');
 });
 
 test('the BGE adapter preserves lazy loading, query instructions and existing 512-byte rows',async()=>{

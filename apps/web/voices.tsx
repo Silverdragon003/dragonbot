@@ -12,17 +12,17 @@ const engines:Record<Lang,string[]>={zh:['breeze-int4','breeze','voxcpm'],ja:['i
 const models:Record<string,string>={'breeze-int4':'Breeze TTS 2 INT4',breeze:'Breeze TTS 2 原版',irodori:'Irodori',voxcpm:'VoxCPM 2'};
 const tones={quiet:'轻声',warm:'亲切',tease:'调皮',bright:'惊喜',soft:'安慰'};
 type Style={prompt:string,dynamic:boolean,tones:Record<string,string>,temperature:string};
-type Clip=Voice & {originalName?:string,imported?:boolean,legacy?:boolean,hidden?:boolean,
+type Clip=Voice & {originalName?:string,imported?:boolean,legacy?:boolean,bundled?:boolean,
   suggestedText?:string,presetStyles?:Partial<Record<Lang,unknown>>};
 type Draft={name:string,language:Scope,ttsModels:Record<Lang,string>,refText:string,styles:Record<Lang,Style>};
 type Preview={revision:string,suggestedText?:string,info:{seconds:number,channels:number,rate:number,bits:number}};
 type Pending=Preview & {file:File,payload:string};
-type Props={settings:Settings,reload:()=>void,close:()=>void};
+type Props={settings:Settings,initialId?:string,reload:()=>void,close:()=>void};
 
 const errors:Record<string,string>={
   wav:'请选择 1–60 秒、8–96 kHz 的单声道或双声道 WAV，支持 PCM 或 32 位浮点。',
   tooLarge:'WAV 不能超过 32 MB。',duplicate:'这段参考音已经在声线库里了。',
-  hidden:'这段参考音已被移出。请在「已移出」列表里恢复。',sameName:'已有同名声线，请换个名字。',
+  sameName:'已有同名声线，请换个名字。',
   name:'名称请以文字或数字开头，最多 40 字。',language:'请选择声线的可用语言。',model:'请选择对应语言的合成器。',
   transcript:'请填写参考音的逐字稿，最多 1000 字。',style:'请检查风格提示词和采样温度。',
   library:'无法读取本机声线库，已暂停写入。',full:'声线库已满，请先删除不再需要的声线。',
@@ -106,10 +106,10 @@ function StylePanel({lang,value,preset,change}:{lang:Lang,value:Style,preset?:un
   </details>;
 }
 
-export function VoiceEditor({settings,reload,close}:Props){
+export function VoiceEditor({settings,initialId,reload,close}:Props){
   const {current,me}=useBoard();
   const [library,setLibrary]=useState(settings);
-  const [clip,setClip]=useState<Clip|undefined>(()=>selected(settings));
+  const [clip,setClip]=useState<Clip|undefined>(()=>selected(settings,initialId));
   const [draft,setDraft]=useState(()=>initial(settings,clip));
   const [pending,setPending]=useState<Pending>();
   const [sound,setSound]=useState<Blob>(),[busy,setBusy]=useState('');
@@ -118,7 +118,7 @@ export function VoiceEditor({settings,reload,close}:Props){
   const baseline=initial(library,clip);
   const changed=!!pending||JSON.stringify(draft)!==JSON.stringify(baseline);
   const installed=library.engines.models;
-  const saving=busy==='保存中';
+  const saving=busy==='保存中'||busy==='删除中';
   const invalidText=invalid(draft);
   const langList=active(draft);
   const missing=langList.filter(l=>!installed[draft.ttsModels[l]]);
@@ -176,16 +176,14 @@ export function VoiceEditor({settings,reload,close}:Props){
       show(data,selected(data,clip.id));reload();setNotice('声线修改已保存。');
     }
   }
-  function toggle(voice:Clip){
-    const remove=!voice.hidden;
-    if(remove){
-      const warning=voice.imported?'删除声线库内的副本，原始 WAV 会保留。恢复时需要重新导入。':'从所有伙伴的列表移出，稍后可以恢复。';
-      if(!confirm('删除「'+voice.name+'」？'+warning+'使用它的伙伴会改用列表中首个可用声线。'+(changed?'未保存的修改会丢失。':'')))return;
-    }
-    void work('保存中',async()=>{
-      const data=await command<Settings>(current.id,'voiceEdit',{voiceId:voice.id,revision:library.voiceRevision,operation:remove?'remove':'restore'});
-      show(data,selected(data,remove?undefined:voice.id));reload();
-      setNotice((remove?voice.imported?'已删除':'已移出':'已恢复')+'「'+voice.name+'」。');
+  function deleteVoice(voice:Clip){
+    const warning=voice.imported?'将删除共享库中的副本，保留原始 WAV。':'仅删除共享库中的声线，保留原始录音。';
+    if(!confirm('删除「'+voice.name+'」？'+warning+'此操作无法撤销。\n\n使用它的伙伴会改用同语言的首个可用声线，没有可用声线时会清空选择。'+
+      (changed?'未保存的修改会丢失。':'')))return;
+    void work('删除中',async()=>{
+      const data=await command<Settings>(current.id,'voiceEdit',{voiceId:voice.id,revision:library.voiceRevision,operation:'remove'});
+      show(data,selected(data));reload();
+      setNotice('已删除「'+voice.name+'」。');
     });
   }
   function listen(voice:Clip,language:Lang){
@@ -200,12 +198,11 @@ export function VoiceEditor({settings,reload,close}:Props){
     <fieldset disabled={!!busy} className="voice-editor stack">
       <div className="voice-toolbar">
         <select aria-label="共享声线库" value={clip?.id??''} onChange={e=>{
-          const next=[...library.voices,...library.hiddenVoices].find(v=>v.id===e.target.value);
+          const next=library.voices.find(v=>v.id===e.target.value);
           if(next&&leave())show(library,next);
         }}>
           {!clip&&<option value="" disabled>{pending?'导入新声线':'选择声线'}</option>}
-          <optgroup label="可用声线">{library.voices.map(v=><option key={v.id} value={v.id}>{v.name}</option>)}</optgroup>
-          {library.hiddenVoices.length>0&&<optgroup label="已移出">{library.hiddenVoices.map(v=><option key={v.id} value={v.id}>{v.name}</option>)}</optgroup>}
+          {library.voices.map(v=><option key={v.id} value={v.id}>{v.name}</option>)}
         </select>
         <button className="subtle" disabled={locked} onClick={()=>file.current?.click()}><Upload/>导入 WAV</button>
         <input hidden ref={file} type="file" accept=".wav,audio/wav" onChange={e=>{
@@ -218,13 +215,9 @@ export function VoiceEditor({settings,reload,close}:Props){
         <b>{pending.file.name}</b><span className="hint">{pending.info.seconds.toFixed(1)} 秒 · {pending.info.rate} Hz · {pending.info.bits} 位 · {pending.info.channels===1?'单':'双'}声道</span>
         <AudioPreview blob={pending.file}/>
         <p className="hint">请只导入有权使用的声音。确认后参考音会复制到本机声线库，所有伙伴都可以选用。</p>
-      </div>:!clip?<p className="hint">选择一段 1–60 秒的 WAV 参考音，最大 32 MB。导入前可以先听听效果。</p>:
-      clip.hidden?<div className="spread">
-        <p>这条声线已移出。恢复后可以重新选用，各伙伴当前的选择保持不变。</p>
-        <button className="primary" disabled={locked} onClick={()=>toggle(clip)}><RotateCcw/>恢复声线</button>
-      </div>:<>
+      </div>:!clip?<p className="hint">选择一段 1–60 秒的 WAV 参考音，最大 32 MB。导入前可以先听听效果。</p>:<>
         <div className="spread">
-          <span className="hint">{clip.imported?'本机导入':clip.legacy?'旧版参考音':'本机配置'} · 所有伙伴共用，已接通的电话沿用原来的声音。</span>
+          <span className="hint">{clip.imported?'本机导入':clip.legacy?'旧版参考音':clip.bundled?'内置声线':'本机配置'} · 所有伙伴共用，已接通的电话沿用原来的声音。</span>
           <div className="btn-row">{languages.filter(l=>clip.ttsModels[l]).map(l=>
             <button key={l} disabled={current.state.offline||changed||!installed[clip.ttsModels[l]]} onClick={()=>listen(clip,l)}
               title={current.state.offline?'请先联网启动伙伴':changed?'请先保存修改':!installed[clip.ttsModels[l]]?'请先安装对应的合成器':undefined}>
@@ -232,7 +225,7 @@ export function VoiceEditor({settings,reload,close}:Props){
         </div>
         {sound&&<AudioPreview blob={sound} play/>}
       </>}
-      {(pending||clip&&!clip.hidden)&&<>
+      {(pending||clip)&&<>
         <div className="field-grid">
           <label>声线名称<input maxLength={40} value={draft.name} onChange={e=>patch({name:e.target.value})}/></label>
           <label>可用语言<select value={draft.language} onChange={e=>patch({language:e.target.value as Scope})}>
@@ -261,8 +254,8 @@ export function VoiceEditor({settings,reload,close}:Props){
           changed&&invalidText?<p className="hint">{invalidText}</p>:notice&&<p role="status">{notice}</p>}
         {conflict?<button onClick={()=>pending?preview(pending.file,pending):refresh()}>
           <RefreshCw/>{pending?'重新预览':'重新加载'}</button>:
-          (pending||clip&&!clip.hidden)&&<div className="spread">
-            {clip?<button className="plain danger" disabled={locked} onClick={()=>toggle(clip)}><Trash2/>{clip.imported?'删除声线':'从列表移出'}</button>:<span/>}
+          (pending||clip)&&<div className="spread">
+            {clip?<button className="plain danger" disabled={locked} onClick={()=>deleteVoice(clip)}><Trash2/>删除声线</button>:<span/>}
             <div className="btn-row">
               {changed&&<button onClick={()=>show(library,clip??selected(library))}>{pending?'取消导入':'放弃修改'}</button>}
               <button className="primary" disabled={!changed||!!invalidText||locked} onClick={()=>work('保存中',save)}>

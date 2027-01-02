@@ -3,7 +3,7 @@ import {asrFiles,qwenAsr,qwenAsrFiles} from '../../providers/asr/local-asr.mjs';
 import {join} from 'node:path';
 import {ffmpegSha256,projectRoot,tunnelSha256} from '../../platform/paths.mjs';
 import {download,ensureDir,matches,run,save,unpack} from './files.mjs';
-import {installDeps,localPackage} from './npm.mjs';
+import {installDeps,localPackage,prepareEmbedding} from './npm.mjs';
 import {sourceMode} from './sources.mjs';
 import {linkBreeze} from './breeze.mjs';
 import {linkRvc} from './rvc.mjs';
@@ -11,7 +11,6 @@ import {installTts} from './tts.mjs';
 
 export const components={
   memory:'向量记忆 · BGE，使用 CPU',
-  preview:'电脑面板动态预览 · WebView2 组件',
   phone:'手机通话 · Cloudflare 隧道程序',
   ffmpeg:'FFmpeg · 处理动图、视频和音频',
   ja:'日语语音 · Irodori v5 Small，内置「银龙」，约 5.2 GB 权重',
@@ -85,18 +84,10 @@ export async function installComponent(name,values,{local,npm,repair}){
     }
     case 'memory':
       console.log('  1/3  安装向量引擎 · npm 依赖（含 ONNX 运行库）');
-      try{await installDeps(join(projectRoot,'src','memory','engine'),npm,local,repair);}
+      try{await installDeps(join(projectRoot,'providers','embedding'),npm,local,repair,prepareEmbedding);}
       catch(error){throw Error('向量引擎 · '+error.message);}
       script('setup-memory',...(values.length?['--from',values[0]]:[]));
       break;
-    case 'preview': {
-      const file=values[0]??await download({
-        file:join(local,'downloads','microsoft.web.webview2.1.0.4443.33.nupkg'),
-        url:'https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.4443.33/microsoft.web.webview2.1.0.4443.33.nupkg',
-        hash:'a570cb0767db31c525040c4f889aa32cedbd71ff92d5fc2e0e98b85f9530d44b',size:9863386});
-      script('setup-preview','--package',file);
-      break;
-    }
     case 'phone':
       await download({file:join(local,'bin','cloudflared.exe'),hash:tunnelSha256,size:56006800,
         url:'https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-windows-amd64.exe'});

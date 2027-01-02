@@ -16,6 +16,7 @@ export function createConnections(host,{bridge=launchBridge,makeVerifier=openBot
     ttlMs=300000,now=Date.now}={}){
   const {service,profiles,root,localRoot,env}=host;
   const active=new Map(),last=new Map(),owners=new Map(),working=new Set(),jobs=new Set();
+  const discoveries=new Map();
   const cancel=new AbortController();
   const closing=()=>cancel.signal.aborted||host.draining?.();
   const current=s=>active.get(s.id)===s;
@@ -217,6 +218,16 @@ export function createConnections(host,{bridge=launchBridge,makeVerifier=openBot
   }
   async function run(id,action,params={}){
     if(action==='qq.cancel')return execute(id,action,params);
+    // Read-only, revision-checked discovery must not lock a profile editor
+    // while a remote service is slow. Coalesce identical in-flight lookups.
+    if(action==='models'){
+      const key=JSON.stringify([id,params]);
+      const existing=discoveries.get(key);
+      if(existing)return existing.job;
+      const job=track(execute(id,action,params));
+      discoveries.set(key,{id,job});
+      try{return await job;}finally{discoveries.delete(key);}
+    }
     if(working.has(id))throw fault('busy');
     working.add(id);
     try{return await track(execute(id,action,params));}
@@ -228,6 +239,7 @@ export function createConnections(host,{bridge=launchBridge,makeVerifier=openBot
     await Promise.allSettled([...jobs]);
     last.clear();
   }
-  const busy=id=>id===undefined?!!(active.size||working.size||jobs.size):active.has(id)||working.has(id);
+  const busy=(id,{includeLookups=true}={})=>id===undefined?!!(active.size||working.size||jobs.size):
+    active.has(id)||working.has(id)||includeLookups&&[...discoveries.values()].some(item=>item.id===id);
   return {run,status,close,busy};
 }

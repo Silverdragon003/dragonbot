@@ -3,7 +3,7 @@
 // The desktop host sets the flag before navigation. A URL parameter, a
 // copied invitation or a normal browser must never activate this bridge.
 (()=>{
-  const host=window.chrome?.webview??window.dragonPetBridge;
+  const host=window.dragonPetBridge;
   if(!host||window.__dragonPet!==true||window.top!==window||
       location.origin!=='http://127.0.0.1:5200'||location.pathname!=='/')return;
 
@@ -63,12 +63,12 @@
     send({type:'pet-menu'});
   });
   el('petStage').addEventListener('wheel',e=>{
-    // Shift can remap a vertical wheel to a horizontal delta in WebView2.
+    // Shift can remap a vertical wheel to a horizontal delta in Chromium.
     const delta=e.deltaY||(e.shiftKey&&e.deltaX);
     if(mode()!=='active'||picking||e.buttons||e.ctrlKey||!delta)return;
     e.preventDefault();
     clearTimeout(hoverTimer);hoverTimer=null;
-    // WebView2 reports one notch in pixels, lines or pages depending on
+    // Chromium reports one notch in pixels, lines or pages depending on
     // the device. Preserve smaller trackpad deltas for the host to combine.
     const unit=e.deltaMode===1?3:e.deltaMode===2?1:100;
     send({type:e.shiftKey?'pet-opacity':'pet-zoom',steps:Math.max(-4,Math.min(4,-delta/unit))});

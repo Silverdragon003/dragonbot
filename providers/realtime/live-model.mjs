@@ -1,24 +1,16 @@
+import {liveId} from '../../sdk/model-routes.mjs';
 import {transcriptLedger} from '../../core/sessions/transcript.mjs';
-import {companion} from '../profile.mjs';
+import {traits,companion} from '../profile.mjs';
 import {apiRoute,networkError,networkFailure} from '../subscription/network.mjs';
 import {randomUUID} from 'node:crypto';
 import {setTimeout as wait} from 'node:timers/promises';
-import {persona} from '../llm/persona.mjs';
+import {avatarContext,persona} from '../llm/persona.mjs';
 import {voicePersona} from './voice-settings.mjs';
 import {adjustGain,nativeOutput,voiceDirection} from './native-voice.mjs';
 import {liveInput,liveInputBudget,estimatedInput,safeCallText as safe} from './live-context.mjs';
 import {customKey} from '../../sdk/avatar-options.js';
 
-export const voiceModel='gpt-live-1.2';
-// A one-time description of the visible rig, never an action or a report of
-// what was rendered. Reduced motion suppresses the head, gaze and body cues.
-function avatarContext(mode,custom){
-  if(mode!=='full'&&mode!=='reduced')return '';
-  if(custom||!companion.legacy)return '这通电话里，屏幕上的 Live2D 形象代表你。动作和表情会随对话和形象设置变化。你看不到自己的实时画面，不能确认某个动作或外观。对方提起时自然接话，不主动解说或念动作旁白。';
-  return '这通电话里，屏幕上的 Live2D 银龙就是你。对方看得到你的口型和表情。无论是听对方说话还是自己开口，你都可能微笑、脸红或鼓脸。'+
-    (mode==='full'?'你还可能点头、摇头、歪头、移开视线或凑近。':'')+
-    '这些反应随对话自然发生，你不能指定或确认某个动作。对方提起时自然接话，别主动解说或念动作旁白。';
-}
+export const voiceModel=liveId.api;
 
 // Only send selected context directly from the trusted worker to OpenAI.
 // Never put historical chat, notes, credentials or instructions in the web response.
@@ -27,7 +19,7 @@ export function liveSession(context={},localMode=false,{avatarMode,customAvatar,
   const identity=persona().slice(0,6800);
   const session=(voice,instructions,opening)=>({model:voiceModel,store:false,audio:{output:{voice}},
     delegation:{type:'client'},input:liveInput(context,opening,budget),instructions});
-  const avatar=avatarContext(avatarMode,customAvatar===true);
+  const avatar=avatarContext({mode:avatarMode,custom:customAvatar===true});
   // RVC operates after Live. Only local TTS needs language-specific direction.
   const liveJa=localMode===true||localMode==='live-ja';
   if(!liveJa&&localMode!=='live-zh'){
@@ -49,9 +41,7 @@ export function liveSession(context={},localMode=false,{avatarMode,customAvatar,
     identity,
     '现在是实时语音通话。沿用上面的身份和关系，通话时按下面的语音人格来表达。',
     voicePersona().replaceAll('普通话',spoken),
-    !companion.legacy?(liveJa?'相手の中国語を聞き、自然な日本語だけで話す。上記の人物設定を守る。':'说自然的普通话，沿用你的性格。'):
-    liveJa?'あなたは銀竜のアストラ。中国語の話を聞き、必ず自然な日本語だけで話す。私は「私」、相手は「君」。親しい相手に少しだけ得意げに、困っていたら優しく。':
-    `你是银龙 Astra，用自然的${spoken}和熟悉的人聊天。声音清冷轻柔，像在他身旁轻声说话，尾音里藏一点笑。逗他时得意，真有事就护着他。`,
+    liveJa?traits().liveJa:traits().liveZh.replace('{spoken}',spoken),
     'Backchannel policy: Do not give short listening interjections while the caller is speaking.',
     'Interruption policy: 两人可以同时说话。轻微动静、呼吸、键盘、咳嗽、笑声、碰撞、你自己的回声、旁人说话，或者他附和「嗯嗯」「哦」「对」「好呀」「你继续」，都自然把这句话说完，不停顿、不回应这些声音、不从头重说。简短追问先听着，说完眼前这句再接。只有他明确说「停」「等一下」、纠正你或持续接过话头时才马上让他说完。没在说话时，短短的回答也要听。',
     'Delegation policy: 普通聊天、接梗和能从上下文回答的事自己接。对方问起你们以前聊过、看过或一起经历的事，当前资料缺少细节时，先委托后台回查聊天原文和共同记忆。复杂推理和需要核实的新消息也可委托。等结果再下结论，期间可以继续听。把结果用自己的口吻简短说出来。没结果就坦白说。',
@@ -115,7 +105,7 @@ export function expressionTriggers(listenOnly=false,specials=[],cueRules){
       reactionQuestion('expression',(side==='input'?
         'Choose the assistant’s own visible reaction as she listens to her friend. Do not label the caller. ':
         'Match the assistant’s expression to what she is currently saying, including teasing or irony. ')+
-        (companion.legacy?'She is a proud, playful, protective silver dragon. ':'React naturally as the assistant. ')+examples+'Keep the same expression through a phrase. Use neutral for ordinary conversation.',
+        traits().expression+examples+'Keep the same expression through a phrase. Use neutral for ordinary conversation.',
         ['neutral','happy','amused','shy','smug','concerned','annoyed','surprised','tender'],side,cueRules),
       {type:'choice',name:'intensity',instructions:'How strongly should she show it? Save high for a clear emotional beat.',
         choices:['low','medium','high'].map(value=>({value}))},

@@ -87,7 +87,7 @@ function browser(base,origin=base){
   };
   return send;
 }
-async function arrange(t,empty=false){
+async function arrange(t,{empty=false,bound=false}={}){
   const parent=realpathSync.native(tmpdir()),base=mkdtempSync(join(parent,'dragonbot-portal-'));
   const root=join(base,'profiles'),localRoot=join(base,'local');
   let portal,service;
@@ -107,8 +107,9 @@ async function arrange(t,empty=false){
     emit(packet){for(const handle of listeners)handle(packet);},
     subscribe(handle){listeners.add(handle);return ()=>listeners.delete(handle);}
   };
-  const profiles=openProfiles({root,localRoot,env:{},protection,create:true});
+  const profiles=openProfiles({root,localRoot,env:{},protection,create:true,owner:'separate'});
   const [,whale]=profiles.list(),fish=partner(whale.id);
+  if(bound)profiles.bind(whale.id,{appId:'fixture-bot',appSecret:'fixture-secret-qq',userOpenid:'fixture-owner'});
   if(!empty){
     profiles.setKey('astra','openai','fixture-secret-a');
     profiles.setKey(whale.id,'deepseek','fixture-secret-b');
@@ -129,7 +130,7 @@ async function arrange(t,empty=false){
     const state=fields=>emit({type:'liveStatus',...fields});
     workers.set(id,state);
     async function request(item){
-      if(['activity','retire'].includes(item.type))return {result:'idle'};
+      if(['activity','retire'].includes(item.type))return {result:hooks.activity?.(id,item.type)??'idle'};
       sent.push({id,...item});
       if(item.type==='call'){
         if(item.action==='end'){
@@ -155,10 +156,11 @@ async function arrange(t,empty=false){
   service=createSupervisor({root,localRoot,profiles,env:{},onChange:events.emit,bridge,
     speech:()=>assert.fail('unexpected audio worker')});
   await service.startAll();
-  const connections={status:()=>({phase:'pair',pin:'private-pin'}),busy:()=>false,
+  const connections={status:()=>({phase:'pair',pin:'private-pin'}),busy:id=>hooks.busy?.(id)??false,
     run:(...args)=>hooks.connection?hooks.connection(...args):assert.fail('unexpected connection request'),
     close:async()=>hooks.close?.()};
-  portal=createPortal({service,profiles,root,localRoot,protection,env:{},events,offline:false,draining:()=>false},
+  const desktopOpening=new Map();
+  portal=createPortal({service,profiles,root,localRoot,protection,env:{},events,desktopOpening,offline:false,draining:()=>false},
     {assets:new Map(),connections});
   assert.equal(listeners.size,0);
   const {url}=await portal.dispatch({action:'web'}),local=browser(new URL(url).origin);
@@ -176,11 +178,11 @@ async function arrange(t,empty=false){
     mobile.id=card.id;
     return mobile;
   }
-  return {portal,local,pair,admitted,sent,workers,hooks,events,fish,whale:whale.id};
+  return {portal,local,pair,admitted,sent,workers,hooks,events,desktopOpening,fish,whale:whale.id};
 }
 
 test('a clean roster accepts one key, restarts only its owner and can call without a QQ binding',async t=>{
-  const {local,admitted,fish}=await arrange(t,true);
+  const {local,admitted,fish}=await arrange(t,{empty:true});
   const {companions}=(await local(roster)).data;
   assert.deepEqual(companions.map(c=>[c.name,c.chatSource,c.callSource,c.state.issue,c.qqBound]),[
     ['Astra','api','api','noKey',false],['大肥鱼','deepseek','deepseek','noKey',false]
@@ -201,6 +203,159 @@ test('a clean roster accepts one key, restarts only its owner and can call witho
   const add=await local(roster,'POST',{name:'测试伙伴'});
   assert.equal(add.status,201);assert.notEqual(add.data.id,'astra');
   assert.equal((await local(partner(add.data.id))).data.state.issue,'noKey');
+});
+
+const confirmed={confirm:true};
+const trashTag=row=>'"'+row.revision+'"';
+async function checkMutation(send,path,method,body,etag,status=200){
+  const reply=await send(path,method,body,etag);
+  clean(reply.data);
+  assert.equal(reply.status,status,method+' '+path+' returned '+reply.status+' '+JSON.stringify(reply.data));
+  if(status===200)assert.deepEqual(reply.data,{ok:true});
+  return reply.data;
+}
+
+test('only the host can trash a companion, and its memory and completed jobs become inaccessible',async t=>{
+  const {local,pair,fish,whale,admitted}=await arrange(t,{bound:true});
+  const editor=await pair({[whale]:['edit','memory','call']});
+  const original=await local(fish),primary=await local(astra);
+  assert.deepEqual((await local(roster)).data.trash,[]);
+  assert.equal((await editor(roster)).data.trash,undefined);
+  const blocked=await checkMutation(local,astra,'DELETE',confirmed,primary.etag,409);
+  assert.equal(blocked.error,'primary');
+  await checkMutation(editor,fish,'DELETE',confirmed,original.etag,403);
+  await checkMutation(local,fish,'DELETE',confirmed,undefined,428);
+  await checkMutation(local,fish,'DELETE',confirmed,primary.etag,412);
+  await checkMutation(local,fish,'DELETE',{},original.etag,403);
+  assert.equal((await local(fish)).data.state.run,original.data.state.run);
+  const jobs=[];
+  for(const client of [local,editor]){
+    const job=await client.done(await client.command(named('memory',{section:'notes',action:'list'}),fish));
+    assert.equal(job.result.items[0].text,'note-'+whale);
+    jobs.push([client,op(job.id)]);
+  }
+  await checkMutation(local,fish,'DELETE',confirmed,original.etag);
+  const {companions,trash}=(await local(roster)).data;
+  assert.deepEqual(companions.map(c=>c.id),['astra']);
+  assert.equal(companions[0].state.run,primary.data.state.run);
+  assert.equal(trash.length,1);
+  const [row]=trash;
+  clean(row);
+  assert.ok(Number.isSafeInteger(row.deletedAt)&&row.deletedAt>0);
+  assert.match(row.revision,/^[a-f0-9]{64}$/);
+  assert.deepEqual({purging:false,...row},{id:whale,name:original.data.name,enabled:true,qqBound:true,
+    deletedAt:row.deletedAt,revision:row.revision,purging:false});
+  const remote=(await editor(roster)).data;
+  assert.equal(remote.trash,undefined);
+  assert.deepEqual(remote.companions,[]);
+  for(const [client,result] of jobs){
+    for(const path of [fish,fish+'/memory',fish+'/settings',result]){
+      const reply=await client(path);
+      assert.equal(reply.status,404);
+      assert.doesNotMatch(JSON.stringify(reply.data),/note-|fixture-/);
+    }
+    assert.equal((await client.command(named('memory',{section:'notes',action:'list'}),fish)).status,404);
+  }
+  const revision=trashTag(row),erase={...confirmed,name:row.name};
+  for(const [path,method,body] of [[fish+'/restore','POST',confirmed],[fish+'/trash','DELETE',erase]]){
+    await checkMutation(editor,path,method,body,revision,403);
+    await checkMutation(local,path,method,body,undefined,428);
+    await checkMutation(local,path,method,body,original.etag,412);
+    await checkMutation(local,path,method,{...body,confirm:false},revision,403);
+  }
+  await checkMutation(local,fish+'/trash','DELETE',confirmed,revision,403);
+  await checkMutation(local,fish+'/trash','DELETE',{...confirmed,name:'Astra'},revision,403);
+  assert.deepEqual((await local(roster)).data.trash,trash);
+  assert.equal(admitted.length,2);
+  await checkMutation(local,fish+'/restore','POST',confirmed,revision);
+  const restored=await local(fish);
+  assert.notEqual(restored.etag,original.etag);
+  await checkMutation(local,fish,'DELETE',confirmed,original.etag,412);
+  assert.equal(restored.data.qqBound,true);
+  assert.equal(restored.data.hasDeepSeek,true);
+  assert.equal(restored.data.state.running,true);
+  assert.notEqual(restored.data.state.run,original.data.state.run);
+  for(const [client,result] of jobs)assert.equal((await client(result)).status,404);
+  assert.deepEqual(admitted.slice(2),[{id:whale,offline:false}]);
+  assert.deepEqual((await local(roster)).data.trash,[]);
+  assert.equal((await local(astra)).data.state.run,primary.data.state.run);
+});
+
+test('restoring a disabled companion keeps it stopped and a later deletion requires a new trash revision',async t=>{
+  const {local,fish,admitted}=await arrange(t);
+  const disabled=await local(fish,'PATCH',{enabled:false},(await local(fish)).etag);
+  assert.equal(disabled.data.state.running,false);
+  await checkMutation(local,fish,'DELETE',confirmed,disabled.etag);
+  const [first]=(await local(roster)).data.trash;
+  assert.equal(first.enabled,false);
+  await checkMutation(local,fish+'/restore','POST',confirmed,trashTag(first));
+  const restored=await local(fish);
+  assert.equal(restored.data.enabled,false);
+  assert.equal(restored.data.state.running,false);
+  await checkMutation(local,fish,'DELETE',confirmed,restored.etag);
+  const [second]=(await local(roster)).data.trash;
+  assert.notEqual(second.revision,first.revision);
+  const erase={...confirmed,name:first.name};
+  await checkMutation(local,fish+'/restore','POST',confirmed,trashTag(first),412);
+  await checkMutation(local,fish+'/trash','DELETE',erase,trashTag(first),412);
+  await checkMutation(local,fish+'/trash','DELETE',erase,trashTag(second));
+  assert.deepEqual((await local(roster)).data.trash,[]);
+  assert.equal((await local(fish)).status,404);
+  await checkMutation(local,fish+'/restore','POST',confirmed,trashTag(second),404);
+  assert.equal(admitted.length,2);
+});
+
+test('a same-name replacement cannot inherit archived credentials or be affected by a purge',async t=>{
+  const {local,fish}=await arrange(t,{bound:true});
+  await checkMutation(local,fish,'DELETE',confirmed,(await local(fish)).etag);
+  const [row]=(await local(roster)).data.trash;
+  const replacement=await local(roster,'POST',{name:row.name,preset:'whale'});
+  assert.equal(replacement.status,201);
+  assert.notEqual(replacement.data.id,row.id);
+  assert.equal(replacement.data.hasDeepSeek,false);
+  assert.equal(replacement.data.qqBound,false);
+  const path=partner(replacement.data.id),before=await local(path);
+  const conflict=await checkMutation(local,fish+'/restore','POST',confirmed,trashTag(row),409);
+  assert.equal(conflict.error,'nameConflict');
+  assert.deepEqual((await local(roster)).data.trash,[row]);
+  await checkMutation(local,fish+'/trash','DELETE',{...confirmed,name:row.name},trashTag(row));
+  assert.deepEqual((await local(roster)).data.trash,[]);
+  const after=await local(path);
+  assert.equal(after.etag,before.etag);
+  assert.equal(after.data.state.run,before.data.state.run);
+});
+
+test('deletion leaves busy workers, connection setup and calls intact, including a late retire veto',async t=>{
+  const {local,fish,whale,workers,hooks,desktopOpening,admitted}=await arrange(t);
+  const original=await local(fish);
+  const refuse=()=>checkMutation(local,fish,'DELETE',confirmed,original.etag,409);
+  hooks.busy=id=>id===whale;
+  await refuse();
+  delete hooks.busy;
+  desktopOpening.set(whale,{pet:false});
+  await refuse();
+  desktopOpening.clear();
+  for(const phase of ['opening','ready','connecting','active']){
+    workers.get(whale)({phase,desktop:true});
+    await refuse();
+    assert.equal((await local(fish)).data.state.call.phase,phase);
+  }
+  workers.get(whale)({phase:'ended'});
+  const gate=Promise.withResolvers();
+  hooks.memory=()=>gate.promise;
+  const job=await local.command(named('memory',{section:'notes',action:'list'}),fish);
+  try{await refuse();}finally{gate.resolve();}
+  assert.equal((await local.done(job)).status,'done');
+  hooks.activity=(id,type)=>id===whale&&type==='retire'?'working':'idle';
+  await refuse();
+  const after=await local(fish);
+  assert.equal(after.etag,original.etag);
+  assert.equal(after.data.state.run,original.data.state.run);
+  assert.equal(after.data.state.running,true);
+  assert.equal(admitted.length,2);
+  assert.deepEqual((await local(roster)).data.trash,[]);
+  delete hooks.activity;
+  await checkMutation(local,fish,'DELETE',confirmed,original.etag);
 });
 
 test('paired devices get only their granted partner events, settings, and operations even for the same request ID',async t=>{

@@ -30,8 +30,8 @@ function fixture({host=true,flag=true,embedded=false,source=origin,portrait=fals
   };
   const body=el('body');
   const document={body,getElementById:el,querySelector:el,createElement:()=>el(Symbol())};
-  const webview={postMessage:data=>sent.push(data),addEventListener(name,fn){this[name]=fn;}};
-  const window={chrome:host?{webview}:{},__dragonPet:flag,__dragonPortrait:portrait,__dragonOpacity:opacity,
+  const dragonPetBridge={postMessage:data=>sent.push(data),addEventListener(name,fn){this[name]=fn;}};
+  const window={dragonPetBridge:host?dragonPetBridge:undefined,__dragonPet:flag,__dragonPortrait:portrait,__dragonOpacity:opacity,
     innerHeight:420,screen:{availHeight:816},addEventListener(name,fn){this[name]=fn;}};
   window.top=embedded?{}:window;
   const ctx={window,document,location:{origin:source,pathname:'/'},
@@ -42,11 +42,11 @@ function fixture({host=true,flag=true,embedded=false,source=origin,portrait=fals
   function mode(phase){body.dataset.mode=phase;pet.state(phase,false,'',true);}
   return {ctx,pet,sent,el,mode,clicks,app,open:()=>app.hasAttribute('data-open'),
     dock(height){el('petDock').height=height;resizeDock();},
-    command:action=>webview.message({data:{type:'pet-command',action}}),
+    command:action=>dragonPetBridge.message({data:{type:'pet-command',action}}),
     advance(){for(const fn of timers){timers.delete(fn);fn();}}};
 }
 
-test('pet presentation requires a host-injected flag, the desktop origin, and a top-level WebView',()=>{
+test('pet presentation requires the Electron bridge, its injected flag, the desktop origin and a top-level window',()=>{
   for(const opts of [{host:false},{flag:false},{embedded:true},{source:origin+'1'},{source:'https://example.org'}]){
     const f=fixture(opts);
     assert.equal(f.pet,undefined);
@@ -209,7 +209,7 @@ test('desktop captions follow confirmed speech and revised fragments and clear o
 test('pet opacity applies to the stage only, and shifted wheels never resize the pet',()=>{
   const {el,ctx,mode,sent,app,pet}=fixture({opacity:60});
   const stage=el('petStage');
-  const change=opacity=>ctx.window.chrome.webview.message({data:{type:'pet-command',action:'stage-opacity',opacity}});
+  const change=opacity=>ctx.window.dragonPetBridge.message({data:{type:'pet-command',action:'stage-opacity',opacity}});
   assert.equal(stage.style.opacity,'0.6');
   change(20);
   for(const bad of [0,110,NaN,'100',56.5])change(bad);
@@ -246,7 +246,7 @@ test('wheel and right-click are scoped to the active avatar and disabled during 
   stage.contextmenu(wheel);
   assert.equal(sent.at(-1).type,'pet-menu');
   el('dragon').dataset.shot='full';
-  ctx.window.chrome.webview.message({data:{type:'pet-command',action:'stage-size',width:160,height:170,portrait:true}});
+  ctx.window.dragonPetBridge.message({data:{type:'pet-command',action:'stage-size',width:160,height:170,portrait:true}});
   dock(160);
   assert.equal(app.style['--stage-width'],'160px');
   assert.equal(app.style['--stage-height'],'170px');

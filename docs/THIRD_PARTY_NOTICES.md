@@ -2,7 +2,7 @@
 
 ## MIT 授权范围
 
-[根目录的 MIT 许可证](../LICENSE) 适用于 DragonBot 已确认授权的自研代码，包括根目录的启动、安装和更新脚本，以及 `core/`、`sdk/`、`apps/`、`providers/`、`plugins/`、`platform/`、`desktop/`、`src/`、`web/`、`voice/`、`scripts/` 和 `tests/` 中的自研程序和测试。
+[根目录的 MIT 许可证](../LICENSE) 适用于 DragonBot 已确认授权的自研代码，包括根目录的启动和安装脚本，以及 `core/`、`sdk/`、`apps/`、`providers/`、`plugins/`、`platform/`、`presets/`、`scripts/` 和 `tests/` 中的自研程序和测试。
 
 以下六个文件也按同一份 MIT 许可证授权，可以单独复用、修改、分发或商用。复制或分发全部或实质性部分时，请保留原版权和许可声明。
 
@@ -40,7 +40,7 @@ DragonBot 将两套形象的贴图和绑定打包，在通话中接入口型、�
 | Irodori-TTS | [Irodori-TTS v5 Small 模型](https://huggingface.co/Aratako/Irodori-TTS-v5-Small/blob/041d283300abd513046421c706165700e0b2c1dd/README.md)和[引擎](https://github.com/Aratako/Irodori-TTS/blob/aeff5930839bd729b293b651b2371aa4e4c669bf/LICENSE)采用 MIT。配套组件另见 [DACVAE 代码](https://github.com/facebookresearch/dacvae/blob/414c20785fc3a28373073ea8ef7a1316eeeaca6e/LICENSE)、[日语权重](https://huggingface.co/Aratako/Semantic-DACVAE-Japanese-32dim)、[SilentCipher 代码](https://github.com/SesameAILabs/silentcipher/blob/d46d7d0893a583d8968ab3a6626e2289faec9152/LICENSE)和[权重](https://huggingface.co/Sony/SilentCipher)。 |
 | VoxCPM | [VoxCPM2 模型](https://huggingface.co/openbmb/VoxCPM2/blob/7936080b41163874f38610f46f438e2c0757f9fd/README.md)与 [VoxCPM 引擎](https://github.com/OpenBMB/VoxCPM/tree/300e4260b509066151d623dc9c0aa922cf82232b)采用 Apache-2.0。 |
 | 本地识别 | [SenseVoiceSmall](https://huggingface.co/FunAudioLLM/SenseVoiceSmall) 原模型标注 FunASR Model License v1.1，[Qwen3-ASR 0.6B](https://huggingface.co/Qwen/Qwen3-ASR-0.6B) 原模型标注 Apache-2.0。[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 采用 Apache-2.0，[Silero VAD](https://github.com/snakers4/silero-vad) 采用 MIT。 |
-| 向量记忆 | [BGE-small-zh-v1.5 量化版](https://huggingface.co/Xenova/bge-small-zh-v1.5/tree/75c43b069aac4d136ba6bc1122f995fedcfd2781) 随附的 [MIT 声明](../src/memory/engine/BGE-LICENSE.txt) 署名 staoxiao，仅对应 BGE 模型。 |
+| 向量记忆 | [BGE-small-zh-v1.5 量化版](https://huggingface.co/Xenova/bge-small-zh-v1.5/tree/75c43b069aac4d136ba6bc1122f995fedcfd2781) 随附的 [MIT 声明](../providers/embedding/BGE-LICENSE.txt) 署名 staoxiao，仅对应 BGE 模型。 |
 
 ## 软件依赖
 
@@ -48,14 +48,15 @@ DragonBot 将两套形象的贴图和绑定打包，在通话中接入口型、�
 
 - **QQ 接入**　`@tencent-connect/qqbot-nodejs` 采用 MIT。`qrcode-terminal` 附有 Apache-2.0 许可，其中 `vendor/QRCode/` 的代码另有 MIT 声明。
 - **QQ 语音解码**　[`silk-wasm`](https://github.com/idranme/silk-wasm)（© 2024 idranme）附有 MIT 许可，见 `node_modules/silk-wasm/LICENSE`。
-- **运行环境**　Node.js、Python、WebView2、cloudflared、FFmpeg、推理库和其他依赖保留各自许可。FFmpeg 的许可取决于实际构建，安装器提供的版本附有 `bin/ffmpeg-LICENSE.txt`。
-- **版本清单**　见[主程序依赖](../package-lock.json)、[记忆引擎依赖](../src/memory/engine/package-lock.json)、[语音识别依赖](../scripts/setup/asr-lock.json)与[配音组件](../scripts/setup/tts.mjs)。完整条款以所用版本的许可、版权声明和附带通知为准。
+- **运行环境**　Node.js、Python、Electron、cloudflared、FFmpeg、推理库和其他依赖保留各自许可。FFmpeg 的许可取决于实际构建，安装器提供的版本附有 `bin/ffmpeg-LICENSE.txt`。
+- **版本清单**　见[主程序依赖](../package-lock.json)、[记忆引擎依赖](../providers/embedding/package-lock.json)、[语音识别依赖](../scripts/setup/asr-lock.json)与[配音组件](../scripts/setup/tts.mjs)。完整条款以所用版本的许可、版权声明和附带通知为准。
 
 ## 在哪里查看随包许可
 
 | 获取方式 | 核对位置 |
 | --- | --- |
 | 源码包 | 根目录 `LICENSE`、各源文件的声明，以及下载组件目录中的许可文件。形象安装目录为 `avatar/silver-v1/` 和 `avatar/whale-v1/`。 |
-| 绿色版 | `app/LICENSE`、`app/NOTICE.txt`、`app/licenses/` 和 `app/local/avatar/`。实际随包文件见 `app/runtime/checksums.json`。 |
+| 3.0 后台和桌面预览包 | 根目录 `LICENSE`、`docs/THIRD_PARTY_NOTICES.md` 和 `apps/web/dist/app.js` 的许可声明。包内文件见 `preview.json`。 |
+| 2.x Windows 绿色版 | `app/LICENSE`、`app/NOTICE.txt`、`app/licenses/` 和 `app/local/avatar/`。实际随包文件见 `app/runtime/checksums.json`。 |
 
 第三方素材和组件的具体授权范围以各自的许可原文为准。

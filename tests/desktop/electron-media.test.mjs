@@ -1,9 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { runInNewContext } from 'node:vm';
 import { secureMedia } from '../../apps/desktop/media.mjs';
+import { callMediaConsent } from '../../apps/desktop/call-consent.mjs';
 import { createCaptions } from '../../apps/desktop/captions.mjs';
 
 const origin = 'http://127.0.0.1:54681';
@@ -172,6 +176,266 @@ test('explicit voice wake only waives the local microphone dialog, never OS cons
     assert.equal(await quiet.display(), null);
     assert.equal(quiet.windows.length, 1);
   }
+});
+
+test('only the two call preloads report trusted capture clicks, and pets always answer audio-only', () => {
+  const script = readFileSync(new URL('../../apps/desktop/stage.js', import.meta.url), 'utf8');
+  for (const role of ['call', 'pet', 'studio', 'idle']) {
+    const events = new EventEmitter(), sent = [];
+    let icon = '#phone';
+    const document = { body: { dataset: { mode: 'ready', device: 'desktop' } }, visibilityState: 'visible',
+      getElementById: id => id === 'startIcon' ? { getAttribute: () => icon } : null,
+      addEventListener: events.on.bind(events) };
+    let changed;
+    runInNewContext(script, {
+      process: { isMainFrame: true, argv: ['--db-role=' + role] }, document,
+      addEventListener: events.on.bind(events),
+      require: () => ({ contextBridge: { exposeInMainWorld() {} },
+        ipcRenderer: { on() {}, send: (...args) => sent.push(args) } }),
+      MutationObserver: class { constructor(fn) { changed = fn; } observe() {} }
+    });
+    events.emit('DOMContentLoaded');
+    function click(id, { isTrusted = true, disabled = false, open = true, hidden = false, pressed = false } = {}) {
+      const button = { id, disabled, getAttribute: () => String(pressed), closest: query => query === '[hidden]' ? hidden : { open } };
+      events.emit('click', { isTrusted, target: { closest: query => query === 'button' ? button : null } });
+    }
+    for (const id of ['callMic', 'callCamera', 'mute', 'camera', 'hangup']) click(id);
+    click('start', { isTrusted: false }); click('start', { disabled: true });
+    click('listMics', { open: false }); click('listMics', { hidden: true });
+    document.visibilityState = 'hidden'; click('start');
+    document.visibilityState = 'visible';
+    document.body.dataset.mode = 'active'; click('listMics');
+    click('camera',{isTrusted:false}); click('camera',{pressed:true});
+    click('camera',{hidden:true}); click('camera',{disabled:true});
+    document.body.dataset.device = 'mobile'; click('camera'); document.body.dataset.device = 'desktop';
+    assert.deepEqual(sent, []);
+    document.body.dataset.mode = 'ready';
+    click('start'); click('listMics');
+    icon = '#cam'; click('start');
+    document.body.dataset.mode = 'active'; click('camera');
+    document.visibilityState = 'hidden'; events.emit('visibilitychange');
+    document.body.dataset.mode = 'ended'; changed?.();
+    assert.deepEqual(sent, ['call','pet'].includes(role) ?
+      ['answer', 'list', role === 'call' ? 'answer-video' : 'answer', 'camera', 'hidden', 'ended']
+        .map(action => ['dragon:capture', action]) : []);
+  }
+});
+
+test('remembered audio works across ordinary and pet calls only after a fresh, same-frame click', async t => {
+  let remembered = false, writes = 0, now = 100;
+  t.mock.method(performance, 'now', () => now);
+  const flags = { consent: { remembered: kind => kind === 'microphone' && remembered, remember() { remembered = true; writes++; } } };
+  const first = fixture(t, flags);
+  first.electron.dialog.showMessageBox = async (_win, options) => { first.prompts.push(options); return { response: 2 }; };
+  assert.equal(await first.request(), false);
+  first.owner.packet('capture', 'list');
+  assert.equal(await first.request(), true);
+  assert.deepEqual(first.prompts[0].buttons, ['取消', '仅允许本次', '允许并记住']);
+  assert.match(first.prompts[0].message, /列出设备/);
+  assert.match(first.prompts[0].detail, /所有伙伴.*普通通话.*桌宠通话.*麦克风.*取消授权/);
+  assert.equal(first.prompts[0].defaultId, 0);
+  assert.equal(writes, 1);
+  assert.equal(await first.request(), false);
+  first.owner.packet('capture', 'answer');
+  assert.equal(await first.request(), true);
+  first.dispose();
+  assert.equal(first.wc.ipc.listenerCount('dragon:capture'), 0);
+  first.owner.destroy();
+
+  const next = fixture(t, { ...flags, pet: true });
+  const signal = (name = 'answer', from) => next.owner.packet('capture', name, from);
+  assert.equal(next.check('audio'), false);
+  for (const click of [
+    () => signal('other'), () => signal('answer', { sender: {} }),
+    () => signal('list', { senderFrame: { ...next.wc.mainFrame } }),
+    () => { signal(); now += 2500; }, () => { signal(); signal('hidden'); },
+    () => { signal(); next.wc.emit('did-start-navigation', { isMainFrame: true }); }
+  ]) {
+    click(); assert.equal(await next.request(), false);
+  }
+  signal(); next.status.microphone = 'denied';
+  assert.equal(await next.request(), false);
+  next.status.microphone = 'granted';
+  assert.equal(await next.request(), false);
+  for (const action of ['list', 'answer', 'answer']) {
+    signal(action);
+    assert.equal(await next.request(), true);
+    assert.equal(await next.request(), false);
+  }
+  assert.equal(next.prompts.length, 0);
+  assert.equal(await next.request('video'), false);
+  signal('camera');
+  assert.equal(await next.request('video'), true);
+  assert.deepEqual(next.prompts[0].buttons, ['取消', '仅允许本次', '允许并记住']);
+  assert.equal(await next.display(), null);
+  assert.equal(writes, 1);
+});
+
+test('existing microphone and new camera choices survive restart, remain per-profile and revoke independently', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'dragonbot-permission-'));
+  const other = mkdtempSync(join(tmpdir(), 'dragonbot-permission-'));
+  t.after(() => { for (const path of [dir,other]) rmSync(path, { recursive: true, force: true }); });
+  const read = () => callMediaConsent(dir, {warn: () => assert.fail('permission write')});
+  writeFileSync(join(dir, 'call-microphone-v1'), 'allow-ordinary-call-microphone\n');
+  const pet = fixture(t, { pet: true, consent: read() });
+  pet.owner.packet('capture', 'answer');
+  assert.equal(await pet.request(), true);
+  assert.equal(pet.prompts.length, 0);
+  assert.equal(await pet.request('video'), false);
+  pet.electron.dialog.showMessageBox = async (_window,opts) => {
+    assert.match(opts.detail,/普通通话.*桌宠通话.*摄像头/);
+    return {response:2};
+  };
+  pet.owner.packet('capture','camera');
+  assert.equal(await pet.request('video'),true);
+  pet.dispose();
+  assert.equal(read().remembered('camera'),true);
+  assert.equal(read().remembered('microphone'),true);
+  for (const device of ['camera','microphone']) assert.equal(callMediaConsent(other).remembered(device),false);
+  const call = fixture(t, {consent:read()});
+  call.owner.packet('capture','answer-video');
+  assert.equal(await call.request(),true);
+  assert.equal(await call.request('video'),true);
+  assert.equal(await call.request('video'),false);
+  assert.equal(call.prompts.length,0);
+  read().forget('camera');
+  assert.equal(call.check('video'),true,'does not interrupt a current grant');
+  assert.equal(read().remembered('camera'),false);
+  assert.equal(read().remembered('microphone'),true);
+  const next = fixture(t, { pet:true, consent: read() });
+  next.owner.packet('capture','answer');
+  assert.equal(await next.request(),true);
+  next.owner.packet('capture','camera');
+  assert.equal(await next.request('video'),true);
+  assert.equal(next.prompts.length,1);
+  assert.equal(read().remembered('camera'),false,'only this call');
+  read().remember('camera');
+  read().forget('microphone');
+  assert.equal(read().remembered('camera'),true);
+  assert.equal(read().remembered('microphone'),false);
+  assert.throws(()=>read().forget('screen'));
+  assert.throws(()=>read().remember('../microphone'));
+  writeFileSync(join(dir,'call-camera-v1'),'invalid');
+  assert.equal(read().remembered('camera'),false);
+  let warnings=0;
+  callMediaConsent(dir,{warn:()=>warnings++}).remember('camera');
+  assert.equal(warnings,1);
+  assert.equal(readFileSync(join(dir,'call-camera-v1'),'utf8'),'invalid');
+});
+
+test('video answer intent expires, is consumed once and never carries over to voice pickup or wake', async t => {
+  let now=10;
+  t.mock.method(performance, 'now', () => now);
+  const consent = {remembered:()=>true, remember:()=>assert.fail('unexpected write')};
+  for (const reason of ['voice','hidden','ended','ready','navigated','replaced','share','timeout','success']) {
+    const f=fixture(t,{consent});
+    f.owner.packet('capture',reason==='voice'?'answer':'answer-video');
+    assert.equal(await f.request(),true);
+    now+=reason==='timeout'?61000:12000;
+    if(['hidden','ended','ready'].includes(reason))f.owner.packet('capture',reason);
+    if(reason==='navigated')f.wc.emit('did-start-navigation',{isMainFrame:true});
+    if(reason==='replaced')f.wc.mainFrame={...f.wc.mainFrame};
+    if(reason==='share')f.click();
+    assert.equal(await f.request('video'), reason==='success',reason);
+    assert.equal(await f.request('video'),false);
+    assert.equal(f.prompts.length,0);
+  }
+  for(const wake of [true,false]){
+    const f=fixture(t,{consent,pet:true,wake});
+    f.owner.packet('capture','answer-video');
+    assert.equal(await f.request(),wake);
+    assert.equal(await f.request('video'),false);
+    f.owner.packet('capture','camera',{senderFrame:{...f.wc.mainFrame}});
+    assert.equal(await f.request('video'),false);
+    f.owner.packet('capture','camera'); now+=3000;
+    assert.equal(await f.request('video'),false);
+    f.owner.packet('capture','camera');
+    assert.equal(await f.request('video'),true);
+    assert.equal(await f.request('video'),false);
+    assert.equal(await f.display(),null);
+  }
+});
+
+test('saving camera access requires both a live window and a device grant, including on a wake call',async t=>{
+  for(const reason of ['cancel','temporary','closed','hidden','ended','blocked','denied','saved']){
+    const writes=[];
+    const f=fixture(t,{pet:true,wake:true,consent:{remembered:()=>false,remember:k=>writes.push(k)}});
+    const wait=Promise.withResolvers();
+    f.electron.dialog.showMessageBox=()=>wait.promise;
+    f.owner.packet('capture','camera');
+    const video=f.request('video');
+    if(reason==='closed')f.owner.destroy();
+    if(['hidden','ended'].includes(reason))f.owner.packet('capture',reason);
+    if(reason==='blocked')f.status.camera='denied';
+    if(reason==='denied'){
+      f.status.camera='not-determined';
+      f.electron.systemPreferences.askForMediaAccess=async()=>false;
+    }
+    wait.resolve({response:reason==='cancel'?0:reason==='temporary'?1:2});
+    assert.equal(await video,['temporary','saved'].includes(reason),reason);
+    assert.deepEqual(writes,reason==='saved'?['camera']:[],reason);
+  }
+});
+
+test('only a confirmed OS grant on the original live call can save the microphone choice', async t => {
+  for (const reason of ['closed', 'ended', 'hidden', 'replaced', 'navigated', 'revoked', 'paused', 'refused', 'allowed']) {
+    let writes = 0;
+    const f = fixture(t, { consent: { remembered: () => false, remember() { writes++; } } });
+    const os = Promise.withResolvers();
+    f.status.microphone = 'not-determined';
+    f.electron.systemPreferences.askForMediaAccess = () => os.promise;
+    f.electron.dialog.showMessageBox = async () => ({ response: 2 });
+    f.owner.packet('capture', 'answer');
+    const permission = f.request();
+    await flush();
+    assert.equal(writes, 0);
+    if (reason === 'closed') f.owner.destroy();
+    if (reason === 'ended' || reason === 'hidden') f.owner.packet('capture', reason);
+    if (reason === 'replaced') f.wc.mainFrame = { ...f.wc.mainFrame };
+    if (reason === 'navigated') f.wc.emit('did-start-navigation', { isMainFrame: true });
+    if (reason === 'revoked') f.status.microphone = 'restricted';
+    if (reason === 'paused') f.permitted.clear();
+    os.resolve(reason !== 'refused');
+    assert.equal(await permission, reason === 'allowed');
+    assert.equal(writes, Number(reason === 'allowed'));
+  }
+});
+
+test('a saved choice never overrides an OS prompt or silently grants unknown OS access', async t => {
+  let asks = 0, writes = 0;
+  const f = fixture(t, { consent: { remembered: () => true, remember() { writes++; } } });
+  f.status.microphone = 'not-determined';
+  f.electron.systemPreferences.askForMediaAccess = async () => { asks++; return false; };
+  f.owner.packet('capture', 'answer');
+  assert.equal(await f.request(), false);
+  assert.equal(asks, 1);
+  assert.equal(f.prompts.length, 0);
+  delete f.electron.systemPreferences;
+  f.owner.packet('capture', 'answer');
+  assert.equal(await f.request(), true);
+  assert.deepEqual(f.prompts[0].buttons, ['取消', '仅允许本次']);
+  assert.equal(writes, 0);
+});
+
+test('a declined or temporary microphone choice never persists, including storage failure and voice wake', async t => {
+  let writes = 0;
+  const consent = { remembered() { throw Error('unreadable'); },
+    remember() { writes++; throw Error('unwritable'); } };
+  for (const response of [0, 1, 2]) {
+    const f = fixture(t, { consent });
+    let prompts = 0;
+    f.electron.dialog.showMessageBox = async () => { prompts++; return { response }; };
+    for (const action of ['list', 'answer']) {
+      f.owner.packet('capture', action);
+      assert.equal(await f.request(), response !== 0);
+    }
+    assert.equal(prompts, response === 0 ? 2 : 1);
+    assert.equal(writes, Number(response === 2));
+  }
+  const wake = fixture(t, { wake: true, consent });
+  assert.equal(await wake.request(), true);
+  assert.equal(wake.prompts.length, 0);
+  assert.equal(writes, 1);
 });
 
 test('a delayed dialog cannot grant a closed, changed or navigated call', async t => {

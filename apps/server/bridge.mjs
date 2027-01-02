@@ -1,6 +1,6 @@
 import {searchWeb} from '../../plugins/search/service.mjs';
 import {commandLimit,createCommandReader,validStartup,workerVersion} from '../../sdk/worker.mjs';
-import {installCompanion,companion,contextPolicy,profileDir} from '../../providers/profile.mjs';
+import {traits,installCompanion,companion,contextPolicy,profileDir} from '../../providers/profile.mjs';
 import {configureProvider,forCall,request} from '../../providers/llm/provider.mjs';
 import {frameReader} from '../../providers/vision/frame.mjs';
 import {checkSubscription,closeSubscriptions} from '../../providers/subscription/codex.mjs';
@@ -15,7 +15,7 @@ import { createCalls } from '../call/live.mjs';
 import {openPhoneSettings,phoneControl} from '../call/phone-tunnel.mjs';
 import {probeFixed} from '../call/live-tunnel.mjs';
 import {openAvatarStudio} from '../call/avatar-studio.mjs';
-import { readSilver,readFrost,readSugar } from '../../providers/realtime/voice-settings.mjs';
+import { readLocalVoices } from '../../providers/realtime/voice-settings.mjs';
 import {nativeStudio} from '../../providers/realtime/native-studio.mjs';
 import {installReferenceLibrary,configuredReferences,voicePaths,breezeHome,breezeInt4Home} from '../../providers/tts/voice-paths.mjs';
 import {openReferenceLibrary,breezeTranscripts} from '../../providers/tts/voice-import.mjs';
@@ -28,6 +28,7 @@ import {changedRoutes,modelFor} from '../../providers/tts/tts-models.mjs';
 import {styleMenu} from '../../providers/tts/voice-styles.mjs';
 import {callRanges,captionMenu} from '../../providers/realtime/call-options.mjs';
 import { createDialogue } from './dialogue.mjs';
+import {createAuditions} from './audition.mjs';
 import { createExa } from '../../plugins/search/exa.mjs';
 import { answer,readExa,composeSearch,composeInvite,countInput,summarize,reviewCall,chatInstructions } from '../../providers/llm/model.mjs';
 import {createQQ} from '../../plugins/qq/plugin.mjs';
@@ -37,7 +38,7 @@ import { createRecall } from '../../providers/embedding/recall.mjs';
 import { companionScope,openVault } from '../../platform/storage/vault.mjs';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import {dataRoot,managedRoot} from '../../platform/paths.mjs';
+import {dataRoot,localRoot,managedRoot} from '../../platform/paths.mjs';
 
 // A private parent pipe, never a console or an HTTP event stream. Managed
 // workers speak v1. WPF keeps its original wire format.
@@ -51,7 +52,7 @@ let registerBili,scheduler;
 let qq,configure,editMemory,localCall,localBili,disconnect,refreshRvc,active=false,memoryKey,testOnce=false,liveOnce=false;
 const sharedRoot=dataRoot();
 let folder=sharedRoot,subscriptionCatalog,speech,qqDisabled=false;
-let studio,native,phone,voiceLibrary,importVoice,reloadVoices,voiceChanges,voiceReplies,closing=false;
+let studio,native,phone,voiceLibrary,importVoice,reloadVoices,voiceChanges,voiceReplies,auditions,closing=false;
 const input=createInterface({input:process.stdin,terminal:false});
 const fatal=()=>{emit('failed');setTimeout(()=>process.exit(1),200);};
 process.stdout.on('error',()=>process.exit(0));
@@ -67,7 +68,7 @@ function startProfile(login,rehearsal=false){
   if(login&&!offlineOnly&&!qqDisabled)qq=createQQ({login,emit});
   const exa=createExa();
   const discovery=registerBili&&(context=>registerBili({
-    exa,legacy:companion.legacy,privateInstructions:chatInstructions,context,
+    exa,publicBio:traits().publicBio,privateInstructions:chatInstructions,context,
     request:(payload,options)=>request(key,payload,options),
     open:()=>openVault(folder,memoryKey,'bili-account:'+scope.app,scope.owner),
     notify:({qrURL,...visible})=>emit('biliState',{...visible,...(qrURL?{matrix:matrixOf(qrURL)}:{})})
@@ -113,47 +114,59 @@ function startProfile(login,rehearsal=false){
   voiceReplies=createVoiceReplies({upload:qq?.upload,
     speech:speech?options=>speech({...options,call:false}):undefined,
     onPhase:phase=>emit('qqSpeech',{phase})});
-  const dialogue=createDialogue({rehearsal,discovery,scheduler,voiceReplies,rvc,canConvert,captionModels,contextPolicy:contextPolicy(companion,subscriptionCatalog),ttsVoices:ttsOptions,voiceChanges,
-    onNativeMenu:menu=>emit('nativeMenu',menu),
-    owner:login?.userOpenid,recall,silverVoice:readSilver(folder),frostVoice:readFrost(folder),sugarVoice:readSugar(folder),
-    voiceFactory:offlineOnly||!key&&companion.callSource==='api'?undefined:hooks=>calls=createCalls({
-      ...hooks,key:companion.callSource==='api'&&!companion.localAsr?key:undefined,subscription:companion.callSource==='subscription',
-      localAsr:companion.localAsr,localService:companion.callSource,
-      describe:frameReader(forCall((payload,options)=>request(key,payload,options))),
-      delegate:forCall(hooks.delegate),translate:companion.localAsr?undefined:forCall(hooks.translate),
-      phoneRoute:()=>phone.route(),prewarm:true,speech,residentSpeech:voiceReplies,
-      companionName:companion.name,avatar:()=>loadAvatar(undefined,companion.avatar),
-      ...(!companion.legacy?{artwork:()=>null}:{}),
-      onStatus:(phase,url,local,expiresAt)=>{
-      if(phase==='opening')native?.cancel();
-      const caller=phase==='opening'&&openingOwner?{callRun:openingOwner}:{};
-      // Only the panel's private pipe receives the loopback capability.
-      if(local?.desktop)emit('liveStatus',{phase,...caller,desktop:true,video:local.video,...(local.wake?{wake:true}:{}),...(local.pet?{pet:true}:{}),
-        ...(local.portUnavailable?{portUnavailable:true}:{}),...(url?{localUrl:url,expiresAt}:{})});
-      else emit('liveStatus',{phase,...caller,...(local?.fixed?{fixed:true,phoneIssue:local.phoneIssue}:{}),
-        ...(url?{matrix:matrixOf(url),expiresAt,...(managedRoot?{phoneUrl:url}:{})}:{})});
-    }}),
-    setOwner:qq?.setOwner,send:qq?.send,
-    openReceipts:()=>openReceipts(folder,memoryKey,scope.app,scope.owner),
-    openStorage:id=>{
-      // With PIN pairing this runs only after the owner has been verified.
-      scope=companionScope(folder,memoryKey,companion.id,login?.appId,id);
-      phone=phoneControl({settings:openPhoneSettings(folder,memoryKey,scope.app),probe:probeFixed,
-        busy:()=>!!calls?.busy,notify:data=>emit('phoneTunnel',data)});
-      void phone.handle({action:'read'});
-      return openVault(folder,memoryKey,scope.app,scope.owner);
+  auditions=createAuditions({localRoot,speaker:voiceReplies,calling:()=>!!calls?.busy,
+    nativeSetup:companion.callSource==='api'&&!companion.localAsr?()=>dialogue.nativeSetup():undefined});
+  const dialogue=createDialogue({
+    rehearsal,discovery,scheduler,report:emit,
+    transport:{
+      owner:login?.userOpenid,setOwner:qq?.setOwner,send:qq?.send,
+      readImages:qq?.readImages,readVoice:qq?.readVoice,publishSources:items=>emit("sources",{items})
     },
-    readImages:qq?.readImages,readVoice:qq?.readVoice,
-    ask:(hist,txt,context)=>answer(key,hist,txt,context),
-    count:(hist,txt,context)=>countInput(key,hist,txt,context),
-    summarize:(prior,turns)=>summarize(key,prior,turns),
-    reviewCall:offlineOnly?undefined:forCall(input=>reviewCall(key,input)),
-    judge:forCall((choices,text,options)=>judgeReaction(key,choices,text,options)),
-    search:(query,time,style)=>searchWeb(key,query,time,style),
-    exa,readExa:(query,time,style,pages)=>readExa(key,query,time,style,pages),
-    composeSearch:input=>composeSearch(key,input),
-    composeInvite:input=>composeInvite(key,input),
-    publishSources:items=>emit('sources',{items}),report:emit
+    storage:{
+      recall,contextPolicy:contextPolicy(companion,subscriptionCatalog),
+      openReceipts:()=>openReceipts(folder,memoryKey,scope.app,scope.owner),
+      openStorage:id=>{
+        // With PIN pairing this runs only after the owner has been verified.
+        scope=companionScope(folder,memoryKey,companion.id,login?.appId,id);
+        phone=phoneControl({settings:openPhoneSettings(folder,memoryKey,scope.app),probe:probeFixed,
+          busy:()=>!!calls?.busy,notify:data=>emit('phoneTunnel',data)});
+        void phone.handle({action:'read'});
+        return openVault(folder,memoryKey,scope.app,scope.owner);
+      }
+    },
+    models:{
+      ask:(hist,txt,context)=>answer(key,hist,txt,context),
+      count:(hist,txt,context)=>countInput(key,hist,txt,context),
+      summarize:(prior,turns)=>summarize(key,prior,turns),
+      reviewCall:offlineOnly?undefined:forCall(input=>reviewCall(key,input)),
+      judge:forCall((choices,text,options)=>judgeReaction(key,choices,text,options)),
+      search:(query,time,style)=>searchWeb(key,query,time,style),
+      exa,readExa:(query,time,style,pages)=>readExa(key,query,time,style,pages),
+      composeSearch:input=>composeSearch(key,input),
+      composeInvite:input=>composeInvite(key,input)
+    },
+    media:{
+      voiceReplies,rvc,canConvert,captionModels,ttsVoices:ttsOptions,voiceChanges,
+      onNativeMenu:menu=>emit('nativeMenu',auditions.menu(menu)),
+      localVoices:readLocalVoices(folder),
+      voiceFactory:offlineOnly||!key&&companion.callSource==='api'?undefined:hooks=>calls=createCalls({
+        ...hooks,key:companion.callSource==='api'&&!companion.localAsr?key:undefined,subscription:companion.callSource==='subscription',
+        localAsr:companion.localAsr,localService:companion.callSource,
+        describe:frameReader(forCall((payload,options)=>request(key,payload,options))),
+        delegate:forCall(hooks.delegate),translate:companion.localAsr?undefined:forCall(hooks.translate),
+        phoneRoute:()=>phone.route(),prewarm:true,speech,residentSpeech:voiceReplies,
+        companionName:companion.name,avatar:()=>loadAvatar(undefined,companion.avatar),
+        ...(!traits().artwork?{artwork:()=>null}:{}),
+        onStatus:(phase,url,local,expiresAt)=>{
+        if(phase==='opening'){auditions?.cancel();native?.cancel();}
+        const caller=phase==='opening'&&openingOwner?{callRun:openingOwner}:{};
+        // Only the panel's private pipe receives the loopback capability.
+        if(local?.desktop)emit('liveStatus',{phase,...caller,desktop:true,video:local.video,...(local.wake?{wake:true}:{}),...(local.pet?{pet:true}:{}),
+          ...(local.portUnavailable?{portUnavailable:true}:{}),...(url?{localUrl:url,expiresAt}:{})});
+        else emit('liveStatus',{phase,...caller,...(local?.fixed?{fixed:true,phoneIssue:local.phoneIssue}:{}),
+          ...(url?{matrix:matrixOf(url),expiresAt,...(managedRoot?{phoneUrl:url}:{})}:{})});
+      }})
+    }
   });
   native=companion.callSource!=='api'||companion.localAsr?undefined:nativeStudio({key,dialogue,calling:()=>!!calls?.busy,
     progress:(request,stage)=>emit('nativeProgress',{request,stage})});
@@ -208,7 +221,8 @@ async function processLine(line){
         }
         return respond(reason);
       }
-      if(offlineOnly&&!['memory','preference','refreshVoices','refreshRvc','import','export'].includes(item.type))
+      const playback=item.type==='audition'&&(item.cancel===true||['reference','native'].includes(item.mode));
+      if(offlineOnly&&!playback&&!['memory','preference','refreshVoices','refreshRvc','import','export'].includes(item.type))
         return respond('unavailable');
       if(offlineOnly&&item.type==='memory'&&item.kind)return respond('unavailable');
     }
@@ -254,12 +268,12 @@ async function processLine(line){
     }
     if(line.length>160)return respond('invalid');
     if(item?.type==='audition'){
-      if(item.cancel===true){voiceReplies?.cancelAudition();return;}
+      if(item.cancel===true){auditions?.cancel(item.target);return;}
       if(!Number.isSafeInteger(item.request)||item.request<1||typeof item.voiceId!=='string'||
-         !/^[a-z][a-z0-9_-]{0,30}$/.test(item.voiceId)||!['ja','zh'].includes(item.language))return;
+         !/^[a-z][a-z0-9_-]{0,30}$/.test(item.voiceId)||
+         (!managedRoot&&(item.mode!==undefined||!['ja','zh'].includes(item.language))))return;
       native?.cancel();
-      let result;
-      try{result=await voiceReplies?.audition(item.language,item.voiceId);}catch{}
+      const result=await auditions?.play(item);
       emit('auditionResult',{request:item.request,...(result??{result:'failed'})});
       return;
     }
@@ -272,6 +286,7 @@ async function processLine(line){
       return;
     }
     if(item?.type==='refreshRvc'&&refreshRvc){
+      auditions?.cancelConversion();
       native?.refresh();
       const catalog=rvcCatalog();
       emit('rvcMenu',{rvc:rvcMenu(catalog),...refreshRvc(catalog)});
@@ -298,7 +313,10 @@ async function processLine(line){
       return;
     }
     if(item?.type!=='preference')return respond('invalid');
-    if(['callSound','voiceChoice','rvcModel','rvcIndex','rvcIndexRate','rvcPitch'].includes(item.name))native?.cancel();
+    if(['callSound','voiceChoice','rvcModel','rvcIndex','rvcIndexRate','rvcPitch'].includes(item.name)){
+      auditions?.cancelConversion();
+      native?.cancel();
+    }
     const reason=configure?.(item.name,item.value)??'unavailable';
     respond(reason);
     if(reason!=='ok')emit('preferenceError',{reason});
@@ -365,6 +383,7 @@ async function processLine(line){
 input.on('close',()=>{if(!closing){closing=true;finish();}});
 function finish(){
   phone?.cancel();
+  auditions?.cancel();
   native?.close();
   studio?.close();
   binding.close();qq?.close();disconnect?.();

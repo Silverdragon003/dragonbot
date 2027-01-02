@@ -1,9 +1,12 @@
+import {defaultGreeting} from '../../providers/presets.mjs';
 import {avatarLibrary} from '../call/avatar.mjs';
 import {createOperations} from './operations.mjs';
 import {requireHttp,profileId} from './auth.mjs';
 import {fault} from './worker.mjs';
 import {platformReport} from '../../platform/runtime/report.mjs';
 import {modelConnection} from './catalog.mjs';
+import {createProxyEditor} from './proxy.mjs';
+import {primary} from '../../providers/profile.mjs';
 
 const names=new Set(['start','stop','reload','models','qq.scan','qq.select','qq.confirm','qq.cancel','qq.pause','qq.resume',
   'preference','memory','call','voiceImport','voiceEdit','audition','phoneTunnel','nativeVoice','avatarStudio','bili']);
@@ -14,7 +17,7 @@ const remoteAllowed=(profile,name)=>identityFields.has(name)||
   ['window','model','apiVoiceModel','apiAuxModel','apiChatEffort','apiCallEffort','apiVoiceEffort'].includes(name)||
   /^(?:subscription|deepseek)(?:ChatModel|CallModel|VoiceModel|AuxModel|Window|ChatEffort|CallEffort|VoiceEffort|AuxEffort)$/.test(name);
 const statusCodes={forbidden:403,missing:404,invalid:400,disabled:409,offline:409,conflict:409,
-  duplicateBot:409,busy:409,calling:409,locked:423,timeout:504,unavailable:503};
+  duplicateBot:409,busy:409,calling:409,locked:423,timeout:504,unavailable:503,primary:409,nameConflict:409,storage:500};
 const select=(obj,fields)=>Object.fromEntries(fields.filter(k=>Object.hasOwn(obj,k)).map(k=>[k,obj[k]]));
 const object=v=>!!v&&typeof v==='object'&&!Array.isArray(v);
 const isCalling=state=>['opening','ready','connecting','active'].includes(state.call.phase);
@@ -38,16 +41,19 @@ function visibleProfile(session,profile){
 // A save persists immediately. A live conversation keeps its own snapshot.
 // Avoid an implicit restart of a manually stopped companion. Recheck both the
 // active call and worker's retire gate in case work arrived between requests.
-export function createManagement(host,{settings,connections,devices,operations=createOperations(),retryMs=1000}){
+export function createManagement(host,{settings,connections,devices,operations=createOperations(),retryMs=1000,proxyProbe}){
   const {profiles,service,events}=host;
+  const proxy=createProxyEditor(host,proxyProbe);
   const capabilities=platformReport({env:host.env,kind:host.kind});
   const pending=new Map(),applying=new Set(),timers=new Map(),actions=new Map();
+  const removing=new Set();
   let closed=false;
   const changed=id=>events.emit({id,type:'profile'});
+  const connecting=id=>connections.busy?.(id,{includeLookups:false});
   function summary(session,p){
     const {id}=p;
     const state=service.status(id);
-    const result={...select(p,readKeys),state:{...state,apply:pending.get(id)?.phase??''}};
+    const result={...select(p,readKeys),greeting:defaultGreeting(p),state:{...state,apply:pending.get(id)?.phase??''}};
     if(!session.remote){
       Object.assign(result,select(p,['hasOpenAI','hasDeepSeek','hasCustom','chatSource','callSource','auxSource','localAsr']));
       result.connection=connections.status(id).phase;
@@ -70,7 +76,7 @@ export function createManagement(host,{settings,connections,devices,operations=c
     applying.add(id);
     const entry=pending.get(id);
     try{
-      if(isCalling(service.status(id))||actions.has(id)||connections.busy?.(id)||
+      if(isCalling(service.status(id))||actions.has(id)||connecting(id)||
           await service.activity(id)!=='idle')throw fault('busy');
       if(closed||host.draining())return;
       const p=profiles.get(id);
@@ -90,14 +96,18 @@ export function createManagement(host,{settings,connections,devices,operations=c
   }
   async function run(session,id,action,params){
     if(closed||host.draining())throw fault('busy');
+    if(action==='models')return connections.run(id,action,params);
     const context={remote:session.remote,deviceId:session.id};
+    // Synthesis can take a minute. Its per-companion lease in settings
+    // must never hold the primary command lock needed to place a call.
+    const listening=action==='audition';
     const path=action==='call'&&params.action==='end'?'end':action==='qq.cancel'?'cancel':'main';
     const lock=path==='main'?id:id+'.'+path;
-    if(applying.has(id)||actions.has(lock))throw fault('busy');
-    actions.set(lock,true);
+    if(!(listening&&params.cancel===true)&&(applying.has(id)||actions.has(lock)))throw fault('busy');
+    if(!listening)actions.set(lock,true);
     try{
       if(['start','reload','stop'].includes(action)){
-        if(connections.busy(id))throw fault('busy');
+        if(connecting(id))throw fault('busy');
         // A failed restart leaves a stopped companion with just a Start
         // button. Retry it without bypassing an in-call deferral or treating
         // an already-running worker with the previous settings as updated.
@@ -109,9 +119,9 @@ export function createManagement(host,{settings,connections,devices,operations=c
         changed(id);
         return {phase:service.status(id).phase};
       }
-      if(action.startsWith('qq.')||action==='models'){
+      if(action.startsWith('qq.')){
         const reply=await connections.run(id,action,params);
-        if(action!=='models')changed(id);
+        changed(id);
         return reply;
       }
       const result=await settings.run(id,action,params,context);
@@ -125,7 +135,7 @@ export function createManagement(host,{settings,connections,devices,operations=c
       }
       if(result?.call){const {call,...rest}=result;return rest;}
       return result;
-    }finally{actions.delete(lock);}
+    }finally{if(!listening)actions.delete(lock);}
   }
   function project(session,operation){
     if(operation.action!=='call'||operation.status!=='done')return operation;
@@ -134,8 +144,37 @@ export function createManagement(host,{settings,connections,devices,operations=c
     if(!result.grant||!active||result.grant!==active)return {...operation,result:{phase:'ended'}};
     return {...operation,result:settings.view(target,{remote:session.remote,deviceId:session.id}).call};
   }
-  async function route({method,path,session,body={},query=new URLSearchParams(),match}){
+  async function recycle(id,profile){
+    const before=service.status(id);
+    requireHttp(!isCalling(before),'calling',409);
+    requireHttp(!applying.has(id)&&pending.get(id)?.phase!=='pending'&&!actions.has(id)&&!operations.busy(id)&&
+      !connections.busy(id)&&!host.desktopOpening?.has(id),'busy',409);
+    removing.add(id);
+    let stopped=false;
+    try{
+      // Retire also cancels a scheduled restart, and rejects incoming calls
+      // or work that arrived since the dialog opened. Never force a stop.
+      await service.stop(id);
+      stopped=true;
+      requireHttp(!closed&&!host.draining()&&!service.status(id).running&&!host.desktopOpening?.has(id),'busy',409);
+      profiles.recycle(id,profile.revision);
+      stopped=false;
+      clearTimeout(timers.get(id));timers.delete(id);pending.delete(id);
+      operations.forget(id);service.forget?.(id);
+      changed(id);
+    }finally{
+      try{
+        if(stopped&&(before.running||before.phase==='retry')&&!closed&&!host.draining()&&!service.status(id).running)
+          await service.start(id);
+      }finally{removing.delete(id);}
+    }
+  }
+  async function route({method,path,session,body={},query=new URLSearchParams(),match,signal}){
     requireHttp(!closed&&!host.draining(),'busy',503);
+    if(path==='/v1/proxy'||path==='/v1/proxy/test'){
+      const view=await proxy.request({method,path,session,body,query,match,signal});
+      return data(view,200,view.revision);
+    }
     if(path==='/v1/model-connection'){
       local(session);
       requireHttp(method==='GET','method',405);
@@ -146,7 +185,7 @@ export function createManagement(host,{settings,connections,devices,operations=c
       if(method==='GET'){
         const visible=profiles.list().filter(p=>permitted(session,p.id));
         return data({companions:visible.map(p=>summary(session,p)),offline:host.offline,platform:process.platform,
-          ...(!session.remote&&{capabilities}),
+          ...(!session.remote&&{capabilities,trash:profiles.trash?.()??[]}),
           plugins:session.remote||host.plugins?.bilibili===false?[]:['bilibili']});
       }
       local(session);
@@ -170,6 +209,28 @@ export function createManagement(host,{settings,connections,devices,operations=c
     requireHttp(hit,'missing',404);
     const [,id,area='']=hit;
     access(session,id);
+    if(method==='DELETE'&&(area===''||area==='trash')||method==='POST'&&area==='restore'){
+      local(session);
+      requireHttp(!query.size&&object(body)&&body.confirm===true&&
+        Object.keys(body).every(k=>k==='confirm'||area==='trash'&&k==='name'),'confirm',403);
+      requireHttp(id!==primary,'primary',409);
+      requireHttp(match,'revision',428);
+      requireHttp(!removing.has(id),'busy',409);
+      const row=area?profiles.trash().find(item=>item.id===id):profiles.get(id);
+      requireHttp(row,'missing',404);
+      if(match!==row.revision)return tagConflict(row);
+      if(!area)await recycle(id,row);
+      else if(area==='restore'){
+        const {enabled}=profiles.restore(id,match);
+        if(enabled)await enqueue(id,true);
+        else changed(id);
+      }else{
+        requireHttp(body.name===row.name,'confirm',403);
+        try{profiles.purge(id,match,body.name);}finally{changed(id);}
+      }
+      return data({ok:true});
+    }
+    requireHttp(!removing.has(id),'busy',409);
     const profile=profiles.get(id),context={remote:session.remote,deviceId:session.id};
     if(area===''&&method==='GET'){
       let avatars=[];
@@ -182,7 +243,7 @@ export function createManagement(host,{settings,connections,devices,operations=c
       if(area==='credential')local(session);else access(session,id,'edit');
       requireHttp(match,'revision',428);
       if(match!==profile.revision)return tagConflict(profile);
-      requireHttp(!actions.has(id)&&!applying.has(id)&&!connections.busy(id),'busy',409);
+      requireHttp(!actions.has(id)&&!applying.has(id)&&!connecting(id),'busy',409);
       requireHttp(object(body)&&Object.keys(body).length);
       let saved;
       if(area==='credential'){
@@ -240,8 +301,9 @@ export function createManagement(host,{settings,connections,devices,operations=c
     closed=true;
     for(const timer of timers.values())clearTimeout(timer);
     timers.clear();
-    // Cancel scans and model discovery before waiting for their operations.
-    await Promise.allSettled([connections.close(),operations.close()]);
+    // Cancel auditions, scans and model discovery before waiting for their operations.
+    settings?.close?.();
+    await Promise.allSettled([connections.close(),operations.close(),proxy.close()]);
   }
-  return {request,close,busy:()=>operations.busy()||applying.size>0||connections.busy()};
+  return {request,close,busy:()=>operations.busy()||applying.size>0||removing.size>0||connections.busy()||proxy.busy()};
 }

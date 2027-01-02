@@ -1,4 +1,4 @@
-// Synthetic transport used only by the two-companion integration test.
+// Synthetic transports for managed worker integration tests.
 import {registerHooks} from 'node:module';
 import {EventEmitter} from 'node:events';
 import {Socket} from 'node:net';
@@ -63,7 +63,7 @@ registerHooks({resolve(specifier,context,next){
         return {models:[{id:'fixture-chat',window:ssh?128000:272000,maxWindow:872000},
           {id:ssh?'ssh-only':'fixture-vision'}]};
       }
-      export function closeSubscriptions(){}
+      export async function closeSubscriptions(){}
       export const subscriptionFailure=code=>Object.assign(Error(code),{code});`)};
   if(specifier.endsWith('subscription/text.mjs'))return {
     shortCircuit:true,url:'data:text/javascript,export const subscriptionText=globalThis.testSubscription;export function createPhoneSession(){throw Error("unexpected phone")}export function frameReader(){return ()=>{throw Error("unexpected frame")}}export function createVisionSession(){throw Error("unexpected vision")}'};

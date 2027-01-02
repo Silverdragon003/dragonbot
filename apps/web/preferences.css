@@ -1,0 +1,31 @@
+.preferences-page {
+  display:flex;flex-direction:column;gap:10px;container-type:inline-size;
+}
+.preferences-page .heading {margin-bottom:8px}
+.preferences-page .heading > .btn-row {gap:12px}
+.preferences-page .heading button.plain {font-size:14px}
+.preferences-page .card.pref-card {padding:0;border-radius:15px}
+.pref-row,.pref-exit {margin:0 20px 0 19px;min-height:64px;align-items:center}
+.pref-row {display:grid;grid-template-columns:36px minmax(0,1fr) auto;padding:10px 0}
+.pref-card > * + * {border-top:1px solid #ebeef5}
+.pref-copy {padding-right:14px}
+.pref-copy h2,.pref-exit b {font-size:14.5px}
+.pref-copy p {font-size:13px;line-height:1.5;color:var(--muted);margin-top:3px}
+.pref-row > svg {color:#777191;width:20px;height:20px;stroke-width:1.8}
+.pref-row .segments {align-self:center;gap:0;padding:3px;background:#f2f1f9;border-radius:9px}
+.pref-row .segments button {
+  font-size:13px;min-height:29px;min-width:56px;padding:3px 10px;
+  border:1px solid transparent;border-radius:7px
+}
+.pref-row .segments button[aria-pressed=true] {border-color:var(--line);color:var(--accent);box-shadow:none}
+.pref-exit {display:flex;justify-content:space-between;min-height:50px}
+.pref-exit .danger {font-size:14px;gap:7px}
+.pref-exit .danger svg {width:16px;height:16px}
+@container (max-width:560px) {
+  .preferences-page .heading > .btn-row {gap:6px}
+  .pref-row,.pref-exit {margin-inline:15px}
+  .pref-row {grid-template-columns:30px minmax(0,1fr) auto;padding-block:12px}
+  .pref-row:has(.segments) .pref-copy {grid-column:2/-1;padding:0}
+  .pref-row .segments {grid-column:2/-1;margin-top:9px}
+  .pref-row .segments button {flex:1;min-height:34px;min-width:0;padding:4px 7px}
+}

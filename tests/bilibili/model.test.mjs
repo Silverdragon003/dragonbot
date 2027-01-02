@@ -1,3 +1,4 @@
+import {astra} from '../../providers/presets.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createBiliModel} from '../../plugins/bilibili/bili-model.mjs';
@@ -17,7 +18,7 @@ const packet=body=>JSON.parse(body.input[1].content[0].text);
 test('public picks, comments and replies use only public evidence without resolving private capabilities',async()=>{
   for(const legacy of [false,true]){
     const requests=[];
-    const model=createBiliModel({legacy,privateInstructions:forbidden,request:async(body,opts)=>{
+    const model=createBiliModel({publicBio:legacy?astra.publicBio:undefined,privateInstructions:forbidden,request:async(body,opts)=>{
       requests.push({body,opts});
       return response({choice:1,out:' 这色卡也会读书啊。 ',note:'按颜色排列',extra:'PRIVATE_EXTRA'});
     }});

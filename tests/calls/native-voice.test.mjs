@@ -32,7 +32,7 @@ test('Live catalog includes every documented name and preserves old profiles',()
   }
   assert.equal(canUseVoice('__proto__'),false);
   assert.deepEqual(nativeOutput({}),{audio:{output:{voice:'marin'}}});
-  assert.deepEqual(nativeOutput({silver:{id:'legacy'}}),{audio:{output:{voice:{id:'legacy'}}}});
+  assert.deepEqual(nativeOutput({designed:{id:'legacy'}}),{audio:{output:{voice:{id:'legacy'}}}});
   assert.equal(nativeMenu({nativeLibrary:[record]},[{key:'sugar'}]).choices.length,50);
   assert.equal(personalVoices({nativeLibrary:[{...record,id:'wrong'}]}).length,0);
 });

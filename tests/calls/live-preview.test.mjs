@@ -70,7 +70,7 @@ test('a separate tab can play live, switching to the call collapses it and switc
 
 const client=readFileSync(new URL('../../apps/call/client/live-client.js',import.meta.url),'utf8');
 const camera=client.slice(client.indexOf('async function cameraStream('),client.indexOf('async function openVideo('));
-const picture=client.slice(client.indexOf('async function pictureBlob('),client.indexOf('async function sendFrame('));
+const picture=readFileSync(new URL('../../apps/call/client/live-sight.js',import.meta.url),'utf8');
 
 test('sampled calls request an uncropped camera, retrying only unsupported modes with the same lens',async()=>{
   for(const mode of ['local','subscription','direct','fallback','legacy','denied','lens','stopped']){
@@ -110,16 +110,16 @@ async function capture(width,height,{screen=false,localAsr=true,subscription=fal
     assert.equal(mime,'image/jpeg');qualities.push(quality);if(cancel)live=false;
     done({size:sizes.shift()??Infinity});
   }};
-  const shot=runInNewContext(picture+'\npictureBlob',{window:{},document:{visibilityState:'visible',createElement:()=>canvas},
-    localAsr,subscription,sightEdges});
-  const blob=await shot(view,{},screen,()=>live);
+  const shot=runInNewContext(picture+'\nwindow.AstraSight.pictureBlob',{window:{},document:{visibilityState:'visible',createElement:()=>canvas},
+    });
+  const blob=await shot(view,{},screen,()=>live,{sampled:localAsr||subscription,sightEdges});
   assert.equal(canvas.width+canvas.height,0);
   return {blob,frames,qualities};
 }
 test('a stalled capture cannot block future samples and releases its bitmap even when late',async()=>{
   let timeout,closed=0;
   const late=Promise.withResolvers();
-  const grab=runInNewContext(picture+'\ngrabStill',{window:{ImageCapture:true},
+  const grab=runInNewContext(picture+'\nwindow.AstraSight.grabStill',{window:{ImageCapture:true},
     ImageCapture:class{grabFrame(){return late.promise;}},
     setTimeout(fn){timeout=fn;},clearTimeout(){}});
   const waiting=grab({});timeout();assert.equal(await waiting,undefined);

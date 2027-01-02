@@ -1,0 +1,16 @@
+{
+  "profile": {
+    "name": "大肥鱼",
+    "avatar": "whale",
+    "preset": "whale",
+    "chatSource": "deepseek",
+    "callSource": "deepseek",
+    "auxSource": "deepseek",
+    "localAsr": true
+  },
+  "greeting": "我饿了~要吃白饭~",
+  "sheets": {
+    "personality": "大肥鱼.md",
+    "voiceStyle": "大肥鱼语音.md"
+  }
+}

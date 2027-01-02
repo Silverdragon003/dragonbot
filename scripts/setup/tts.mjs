@@ -10,9 +10,6 @@ import {depot,offlineHint,sourceMode,ttsModels} from './sources.mjs';
 import {preparePackages} from './pypi.mjs';
 
 const versions={
-  zh:{folder:'VoxCPM',name:'中文 VoxCPM2',sources:[
-    ['OpenBMB/VoxCPM','300e4260b509066151d623dc9c0aa922cf82232b','16c9072d1142eb813a23adba3a4191cd14469bf52f28e30a790b4dd0ab2a6345','src/voxcpm']
-  ]},
   ja:{folder:'Irodori-TTS',name:'日语 Irodori v5 Small',sources:[
     ['Aratako/Irodori-TTS','aeff5930839bd729b293b651b2371aa4e4c669bf','b72e0da53f24cd18fd1d1ecf930f36efd490e1db7f9c592fc326654cd3d2c70e','irodori_tts'],
     ['facebookresearch/dacvae','414c20785fc3a28373073ea8ef7a1316eeeaca6e','f8ca32de462acc6405d2b07e07f284c56ebddb79e2501b1bb3dd408ac34072b3','dacvae'],
@@ -26,7 +23,7 @@ const versions={
   ]}
 };
 const modelRepos={
-  zh:['openbmb/VoxCPM2'],
+
   ja:['Aratako/Irodori-TTS-v5-Small','Aratako/Semantic-DACVAE-Japanese-32dim','Sony/SilentCipher'],
   'breeze-int4':['alimpfard/breeze-tts-2-int4'],
   breeze:['BreezeBlue/Breeze-TTS-2']
@@ -51,8 +48,7 @@ export function modelFiles(home,lang){
   return records.flatMap(({repo,revision,files})=>{
     const id=repo==='Sony/SilentCipher'?repo.toLowerCase():repo;
     const dir=join(home,'cache','hf','hub','models--'+id.replace('/','--'));
-    const folder=lang==='zh'?join(home,'models','VoxCPM2'):
-      isBreeze(lang)?join(home,versions[lang].folder,'models',repo.split('/')[1]):join(dir,'snapshots',revision);
+    const folder=isBreeze(lang)?join(home,versions[lang].folder,'models',repo.split('/')[1]):join(dir,'snapshots',revision);
     return files.map(item=>({
       url:'https://huggingface.co/'+repo+'/resolve/'+revision+'/'+item.file,
       name:repo.split('/')[1]+' · '+item.file,
@@ -194,7 +190,7 @@ function environment(home){
 function verifyPython(exe,env,project,lang){
   const breeze=isBreeze(lang);
   const imports={
-    zh:['from voxcpm import VoxCPM','import voxcpm.model.voxcpm2'],
+
     ja:['from irodori_tts.inference_runtime import InferenceRuntime','from dacvae import DACVAE','import silentcipher'],
     breeze:[
       'if not torch.cuda.is_bf16_supported(): raise RuntimeError("Breeze TTS 2 requires BF16 support.")',
@@ -214,7 +210,7 @@ function verifyPython(exe,env,project,lang){
       'from models.quantized_checkpoint import load_quantized_runtime, read_manifest']:[]),
     'print("  PyTorch",torch.__version__,"·",torch.cuda.get_device_name(0))'
   ].join('\n');
-  const modules=lang==='zh'?join(project,'src'):breeze?join(project,'engine'):project;
+  const modules=breeze?join(project,'engine'):project;
   // The tokenizer imports optional SoX and flash-attn paths we don't use.
   // Show the device on success, keep the Python traceback on failure.
   const output=run(exe,['-I','-B','-X','utf8','-W','ignore:invalid escape sequence:SyntaxWarning','-c',probe,modules],

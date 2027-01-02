@@ -104,18 +104,32 @@ export function launchBridge(options,config,observe){
     if(line.length>commandLimit||proc.stdin.writableLength>1e6)throw fault('oversize');
     proc.stdin.write(line+'\n');
   }
-  async function request(item,timeout=12000){
+  async function request(item,timeout=12000,signal){
     if(!online||closed)throw fault('offline');
     if(pending.size>=32)throw fault('busy');
     const expected=resultFor(item?.type);
     if(!expected)throw fault('invalid');
     const request=++seq,op=Promise.withResolvers();
-    const timer=setTimeout(()=>op.reject(fault('timeout')),timeout);
+    const audition=item.type==='audition';
+    if(audition&&signal?.aborted)throw fault('cancelled');
+    function stop(reason){
+      if(!pending.delete(request))return;
+      // Only this child and this sequence may be interrupted. A cancellation
+      // is a notification, never a new request competing with the original.
+      if(audition)try{write({type:'audition',target:request,cancel:true});}catch{}
+      op.reject(fault(reason));
+    }
+    const abort=()=>stop('cancelled');
+    const timer=setTimeout(()=>stop('timeout'),timeout);
     pending.set(request,{...op,expected});
+    if(audition)signal?.addEventListener('abort',abort,{once:true});
     try{
       write({...item,request});
       return await op.promise;
-    }finally{pending.delete(request);clearTimeout(timer);}
+    }finally{
+      pending.delete(request);clearTimeout(timer);
+      if(audition)signal?.removeEventListener('abort',abort);
+    }
   }
   try{write(config);}catch{fail('invalid');}
   return {pid:proc.pid,ready,exit,request,notify:write,end:()=>{closed=true;return end();}};

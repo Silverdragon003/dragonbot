@@ -72,7 +72,7 @@ test('同名但不同的自定义参考音保留原语言，校验失败不会�
   writeFileSync(file,'broken');
   assert.equal(referenceFor('iro',paths),null);
 });
-test('移出、重新安装和恢复内置声线不会修改项目的参考音',t=>{
+test('删除内置声线后重新加载也不再列出，不提供恢复操作且项目参考音保持不变',t=>{
   const root=sandbox(t);
   installFiles(root);
   const paths=readVoicePaths(root),shared=referenceCatalog(paths);
@@ -81,10 +81,10 @@ test('移出、重新安装和恢复内置声线不会修改项目的参考音',
   const reopened=openReferenceLibrary(root);
   const hidden=reopened.menu(referenceCatalog(paths));
   assert.equal(hidden.voices.length,0);
-  assert.equal(hidden.hiddenVoices[0].language,'ja');
+  assert.equal(Object.hasOwn(hidden,'hiddenVoices'),false);
   assert.equal(reopened.resolve('iro',shared[0]),null);
-  assert.equal(reopened.edit({voiceId:'iro',operation:'restore',action:'apply',revision:hidden.voiceRevision},shared).result,'ok');
-  assert.equal(reopened.menu(shared).voices[0].language,'ja');
+  assert.equal(reopened.edit({voiceId:'iro',operation:'restore',action:'apply',revision:hidden.voiceRevision},shared).result,'conflict');
+  assert.deepEqual(reopened.menu(shared).voices,[]);
   assert.equal(createHash('sha256').update(readFileSync(asset)).digest('hex'),silverDragon.sha256);
 });
 test('默认使用中文大肥鱼和日语银龙，已选声线保持独立',t=>{
@@ -110,8 +110,9 @@ test('默认使用中文大肥鱼和日语银龙，已选声线保持独立',t=>
   const hidden=lib.menu(shared);
   assert.equal(hidden.voices.some(v=>v.id==='whale'),false);
   assert.equal(callOptions({},hidden.voices).ttsZh,'');
-  assert.equal(lib.edit({voiceId:'whale',operation:'restore',action:'apply',revision:hidden.voiceRevision},shared).result,'ok');
-  assert.equal(callOptions({},lib.menu(shared).voices).ttsZh,'whale');
+  assert.equal(callOptions({},openReferenceLibrary(root).menu(shared).voices).ttsZh,'');
+  assert.deepEqual(replaceRemovedVoices({ttsZh:'whale',qqTtsZh:'whale'},[...hidden.voices,other],'whale'),
+    {ttsZh:other.id,qqTtsZh:other.id});
 });
 test('仅允许导出已核准的银龙和大肥鱼原音，拒绝额外音频和同尺寸替换',t=>{
   const root=sandbox(t),manifest='scripts/source-files.json';

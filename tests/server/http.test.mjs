@@ -12,10 +12,10 @@ const assets=new Map([
   ['/app.js',{type:'text/javascript',bytes:Buffer.from('void 0;')}]
 ]);
 const fault=code=>({code});
-async function fixture(t,{phone=false,request}={}){
+async function fixture(t,{phone=false,request,portrait}={}){
   const calls=[],listeners=new Set();
   let time=1700000000000;
-  const service=createManagementHttp({assets,now:()=>time,remote:phone?{origin:external}:undefined,
+  const service=createManagementHttp({assets,portrait,now:()=>time,remote:phone?{origin:external}:undefined,
     events:{subscribe(fn){listeners.add(fn);return ()=>listeners.delete(fn);}},
     request:async input=>{
       calls.push(input);
@@ -283,6 +283,34 @@ test('revocation aborts a pending response, logout closes updates and listener s
   await f.service.close();
   assert.equal(f.listeners.size,0);assert.deepEqual(f.service.devices(),[]);
   assert.throws(()=>f.service.pair(),fault('unavailable'));
+});
+
+test('only the local session can open a portrait, and replacement and logout release it',async t=>{
+  const path='/v1/companions/astra/portrait',url='http://127.0.0.1:40001/portrait#'+'a'.repeat(48);
+  let opened=0,closed=0;
+  const portrait=(id,origin)=>{
+    assert.equal(id,'astra');assert.equal(origin,f.base);
+    opened++;return {url,close:()=>{closed++;}};
+  };
+  const f=await fixture(t,{portrait}),session=await f.claim(f.service.ticket());
+  assert.match((await f.send('/')).headers['content-security-policy'],/frame-src http:\/\/127\.0\.0\.1:\*\/portrait/);
+  assert.equal((await f.send(path,{method:'POST'})).status,401);
+  const opts={method:'POST',session};
+  assert.equal((await f.send(path,{...opts,headers:{'X-CSRF-Token':undefined}})).status,403);
+  assert.equal((await f.send(path,{...opts,body:{file:'model.bin'}})).status,400);
+  assert.equal((await f.send(path+'?name=other',opts)).status,400);
+  assert.equal(opened,0);
+  assert.deepEqual((await f.send(path,opts)).data,{url});
+  assert.deepEqual((await f.send(path,opts)).data,{url});
+  assert.equal(closed,1);
+  await f.send('/v1/session',{session,method:'DELETE'});
+  assert.equal(closed,2);
+  const phone=await fixture(t,{phone:true,portrait}),pair=phone.service.pair(),mobile=await phone.claim(pair.url);
+  phone.service.approve(pair.id,{name:'测试手机',grants:{astra:['read','call']}});
+  const active=await phone.send('/v1/session',{session:mobile});
+  assert.equal((await phone.send(path,{method:'POST',session:active})).status,404);
+  assert.doesNotMatch((await phone.send('/')).headers['content-security-policy'],/frame-src/);
+  assert.equal(opened,2);
 });
 
 test('closing during bind never leaves a listener or a waiting startup promise',async()=>{

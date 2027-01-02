@@ -12,7 +12,7 @@ export function callState(m){
 
 // One surface belongs to one idle model or one specific grant. It is never
 // navigated to another companion or reused across two microphone sessions.
-export function createSurface({electron,entry,url,grant,hidden=false,index=0,locked=false,save,onState,onMenu,onClose,onMissing}){
+export function createSurface({electron,entry,url,grant,consent,hidden=false,index=0,locked=false,save,onState,onMenu,onClose,onMissing}){
   const {screen}=electron;
   const calling=!!grant,role=calling?'pet':'idle';
   let options=entry.options,place,dock=44,closed=false,ready=false,drag,watch,dragTimer,forceTimer;
@@ -21,7 +21,7 @@ export function createSurface({electron,entry,url,grant,hidden=false,index=0,loc
     return layout(options,workArea(screen,options),{index,mode:state.mode,dock});
   }
   place=measure();
-  const surface=isolatedWindow(electron,{role,url,hidden,wake:grant?.wake,appearance:options,
+  const surface=isolatedWindow(electron,{role,url,hidden,wake:grant?.wake,appearance:options,consent,
     allow:kind=>!closed&&(kind==='microphone'?['ready','connecting','active'].includes(state.mode):state.mode==='active'),
     options:{...place.bounds,title:entry.name+' · DragonBot',frame:false,transparent:true,hasShadow:false,
       backgroundColor:'#00000000',fullscreenable:false,resizable:false,minimizable:false,maximizable:false,

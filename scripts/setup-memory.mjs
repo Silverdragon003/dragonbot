@@ -3,15 +3,10 @@ import {copyFile, mkdir, mkdtemp, readFile, rename, rmdir, stat, unlink, writeFi
 import {dirname, join, resolve} from 'node:path';
 import {localRoot, modelRoot, projectRoot} from '../platform/paths.mjs';
 import {download, ensureDir} from './setup/files.mjs';
-import {installDeps, npmRunner} from './setup/npm.mjs';
+import {installDeps, npmRunner, prepareEmbedding} from './setup/npm.mjs';
 import {bgeOrigin,sourceMode} from './setup/sources.mjs';
 
-const manifest = [
-  ['LICENSE', 1065, '587a673933425dbc36ec61268d3b954051b2d3ef3c9b322ede357976055ffdd5'],
-  ['tokenizer.json', 439125, '48cea5d44424912a6fd1ea647bf4fe50b55ab8b1e5879c3275f80e339e8fae26'],
-  ['tokenizer_config.json', 367, 'e6f3b96db926a37d4039995fbf5ad17de158dfb8f6343d607e4dbaad18d75f5a'],
-  ['onnx/model_quantized.onnx', 24010842, '15b717c382bcb518ba457b93ea6850ede7f4f1cd8937454aa06972366cd19bcc']
-];
+import {manifest} from '../providers/embedding/manifest.mjs';
 
 function verify(bytes, path, size, hash) {
   if (bytes.length !== size || createHash('sha256').update(bytes).digest('hex') !== hash) {
@@ -49,7 +44,7 @@ async function install(from) {
         await download({url:bgeOrigin + path, file, name, hash, size});
         if (cache) await copyFile(file, dest);
       } else {
-        const bytes = await readFile(license ? new URL('../src/memory/engine/BGE-LICENSE.txt', import.meta.url) : join(from, name));
+        const bytes = await readFile(license ? new URL('../providers/embedding/BGE-LICENSE.txt', import.meta.url) : join(from, name));
         verify(bytes, path, size, hash);
         await writeFile(dest, bytes, {flag: 'wx'});
       }
@@ -71,7 +66,7 @@ async function main(args) {
   if (args.length && !check && !from) throw Error('用法为 node scripts/setup-memory.mjs [--check | --from 目录]');
   if (withDeps && !check) {
     console.log('  1/3  安装向量引擎 · npm 依赖（含 ONNX 运行库）');
-    await installDeps(join(projectRoot, 'src', 'memory', 'engine'), npmRunner(localRoot), localRoot);
+    await installDeps(join(projectRoot, 'providers', 'embedding'), npmRunner(localRoot), localRoot, false, prepareEmbedding);
   }
   if (!check) console.log('  2/3  准备并校验 BGE 中文模型 · 约 24 MB');
   const current = await stat(modelRoot).catch(error => {

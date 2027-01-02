@@ -6,11 +6,33 @@ const role=argument('role');
 const send=value=>ipcRenderer.send('dragon:stage',value);
 if(process.isMainFrame&&(role==='pet'||role==='call')){
   contextBridge.exposeInMainWorld('dragonDesktopCall',true);
+  // Only this isolated preload can report a physical click. Pet calls have
+  // the same controls, but never start the camera when answering.
+  const notify=action=>ipcRenderer.send('dragon:capture',action);
   addEventListener('click',event=>{
-    if(!event.isTrusted)return;
-    const share=event.target?.closest?.('#shareScreen');
-    if(share&&share.getAttribute('aria-pressed')!=='true')ipcRenderer.send('dragon:share-click');
+    if(!event.isTrusted||document.visibilityState!=='visible'||document.body?.dataset.device!=='desktop')return;
+    const button=event.target?.closest?.('button');
+    if(!button||button.disabled||button.closest('[hidden]'))return;
+    const mode=document.body.dataset.mode;
+    if(button.id==='shareScreen'&&button.getAttribute('aria-pressed')!=='true')ipcRenderer.send('dragon:share-click');
+    if(mode==='active'&&button.id==='camera'&&button.getAttribute('aria-pressed')!=='true')notify('camera');
+    if(mode!=='ready')return;
+    if(button.id==='start'){
+      const video=role==='call'&&document.getElementById('startIcon')?.getAttribute('href')==='#cam';
+      notify(video?'answer-video':'answer');
+    }
+    if(button.id==='listMics'&&button.closest('#desktopDevices')?.open)notify('list');
   },true);
+  addEventListener('DOMContentLoaded',()=>{
+    new MutationObserver(()=>{
+      const mode=document.body.dataset.mode;
+      if(mode==='ended'||mode==='ready')notify(mode);
+    }).observe(document.body,{attributes:true,attributeFilter:['data-mode']});
+  },{once:true});
+  document.addEventListener('visibilitychange',()=>{
+    if(document.visibilityState!=='visible')notify('hidden');
+  });
+  addEventListener('pagehide',()=>notify('ended'));
 }
 if(process.isMainFrame&&(role==='idle'||role==='pet')){
   const callbacks=new Set();

@@ -8,5 +8,11 @@ if(process.isMainFrame)contextBridge.exposeInMainWorld('dragonDesktop',{
   unlock:id=>invoke('unlock',id),
   greet:id=>invoke('greet',id),
   reset:(id,revision)=>invoke('reset',id,revision),
-  startup:on=>invoke('startup',undefined,undefined,on)
+  login:()=>invoke('login'),
+  callMicrophone:()=>invoke('call-permission','microphone'),
+  forgetCallMicrophone:()=>invoke('forget-call-permission','microphone'),
+  callCamera:()=>invoke('call-permission','camera'),
+  forgetCallCamera:()=>invoke('forget-call-permission','camera'),
+  startup:on=>invoke('startup',undefined,undefined,on),
+  quit:()=>invoke('quit')
 });

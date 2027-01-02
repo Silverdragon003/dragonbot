@@ -34,8 +34,15 @@ export function createSupervisor({profiles,root,localRoot,env,offline=false,plug
   }
   function status(id){
     const slot=member(id);
+    // Never publish a retired speaker ID from a stale status packet. Keep the
+    // raw choice private so voiceSync can still apply conditional replacements.
+    const stats={...slot.stats},voices=slot.menus.voice?.voices;
+    for(const key of ['ttsJa','ttsZh','qqTtsJa','qqTtsZh','qqVoiceId']){
+      if(stats[key]&&stats[key]!=='@call'&&
+         !(Array.isArray(voices)&&voices.some(v=>v?.id===stats[key]&&!v.hidden)))stats[key]='';
+    }
     return {id,running:!!slot.worker,phase:slot.phase,run:slot.run,offline:!!slot.offline,
-      attempts:slot.attempts,issue:slot.issue,stats:{...slot.stats},call:{...slot.call},
+      attempts:slot.attempts,issue:slot.issue,stats,call:{...slot.call},
       ...(slot.bili?{bili:{...slot.bili}}:{})};
   }
   function notify(slot){
@@ -194,13 +201,14 @@ export function createSupervisor({profiles,root,localRoot,env,offline=false,plug
     }
     return op.done=retire();
   }
-  async function command(id,message,{timeout}={}){
+  async function command(id,message,{timeout,signal}={}){
     const s=member(id);
     if(shutting||!s.worker||s.retiring)throw fault('offline');
     if(!permitted.has(message?.type))throw fault('invalid');
-    if(s.offline&&!['memory','preference','import','export'].includes(message.type))throw fault('unavailable');
+    const playback=message.type==='audition'&&['reference','native'].includes(message.mode);
+    if(s.offline&&!playback&&!['memory','preference','import','export'].includes(message.type))throw fault('unavailable');
     const worker=s.worker;
-    const {request,v,type,...body}=await worker.request(message,timeout);
+    const {request,v,type,...body}=await worker.request(message,timeout,signal);
     if(worker!==s.worker)throw fault('stale');
     return body;
   }
@@ -247,6 +255,10 @@ export function createSupervisor({profiles,root,localRoot,env,offline=false,plug
       throw error;
     }
   }
-  return {startAll,start,stop,command,status,activity,close,menus:id=>structuredClone(member(id).menus),
+  function forget(id){
+    const s=slots.get(id);
+    if(s&&!s.worker&&!s.starting&&!s.retiring&&!s.desired&&!s.timer)slots.delete(id);
+  }
+  return {startAll,start,stop,forget,command,status,activity,close,menus:id=>structuredClone(member(id).menus),
     list:()=>profiles.list().map(p=>status(p.id))};
 }

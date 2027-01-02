@@ -108,14 +108,14 @@ function matches(value, origin, page = false) {
 
 // One fresh, non-persistent session per call. Deliberately leave deny handlers
 // behind on disposal: Electron's default is not a safe revocation mechanism.
-export function secureMedia({ electron, window, origin, allow, wake = false, hidden = false }) {
+export function secureMedia({ electron, window, origin, allow, pet = false, wake = false, hidden = false, consent }) {
   const wc = window.webContents, session = wc.session;
   if (session === electron.session?.defaultSession || session.isPersistent?.()) {
     throw Error('Calls require a private session');
   }
   const local = /^http:\/\/127\.0\.0\.1:\d+$/.test(origin) && matches(origin, origin);
   const granted = new Set();
-  let closed = false, pending, clickUntil = 0, selection;
+  let closed = false, pending, pendingKind, clickUntil = 0, selection, captureClick;
 
   function current(frame) {
     return !closed && !hidden && local && !!frame && !window.isDestroyed() && !wc.isDestroyed() &&
@@ -135,6 +135,7 @@ export function secureMedia({ electron, window, origin, allow, wake = false, hid
   }
   function reset() {
     clickUntil = 0;
+    captureClick = null;
     selection = null;
     granted.clear();
     pending?.abort();
@@ -142,36 +143,68 @@ export function secureMedia({ electron, window, origin, allow, wake = false, hid
   function activeRequest(frame, kind, callback, refused) {
     const controller = new AbortController();
     pending = controller;
+    pendingKind = kind;
     const valid = () => pending === controller && !controller.signal.aborted && current(frame) && enabled(kind);
     const done = value => {
       if (pending !== controller) return;
       pending = null;
+      pendingKind = null;
       callback(value);
     };
     controller.signal.addEventListener('abort', () => done(refused), { once: true });
     return { valid, done, signal: controller.signal };
   }
-  async function authorize(kind, request) {
-    if (!granted.has(kind) && !(wake === true && kind === 'microphone')) {
+  function capture(event, action) {
+    if (event.sender !== wc || !current(event.senderFrame)) return;
+    if (action === 'ended') return reset();
+    if (action === 'hidden' || action === 'ready') {
+      captureClick = null;
+      if (pendingKind === 'microphone' || pendingKind === 'camera') pending.abort();
+      return;
+    }
+    if (pending || !['answer', 'answer-video', 'list', 'camera'].includes(action)) return;
+    if (action === 'answer-video' && (pet || wake)) return;
+    const kind = action === 'camera' ? 'camera' : 'microphone';
+    if (enabled(kind)) captureClick = { kind, frame: event.senderFrame, action, until: performance.now() + 2000 };
+  }
+  async function authorize(kind, request, action) {
+    const mic = kind === 'microphone';
+    const before = consent && status(electron, kind);
+    const offer = before === 'granted' ||
+      (before === 'not-determined' && typeof electron.systemPreferences?.askForMediaAccess === 'function');
+    let remember = false, skip = granted.has(kind) || (wake === true && mic);
+    if (!skip && offer) {
+      try { skip = consent.remembered(kind) === true; } catch { /* Ask instead. */ }
+    }
+    if (!skip) {
       const label = kind === 'camera' ? '摄像头' : '麦克风';
+      const list = action === 'list';
       const choice = await electron.dialog.showMessageBox(window, {
         type: 'question', title: 'DragonBot · 通话权限',
-        message: '允许本次通话使用' + label + '吗？',
-        detail: kind === 'camera' ? '对方将能看到镜头画面。你随时可以关闭摄像头。' :
-          '接听后，对方将能听到你的声音。你随时可以静音或挂断。',
-        buttons: ['取消', '允许'], defaultId: 0, cancelId: 0, noLink: true
+        message: list ? '允许短暂开启麦克风以列出设备吗？' : '允许本次通话使用' + label + '吗？',
+        detail: (kind === 'camera' ? '对方将能看到镜头画面。你随时可以关闭摄像头。' :
+          list ? '只在本机读取设备名称，随后立即停麦。若你在此窗口接听，本次通话也会使用麦克风。' :
+            '接听后，对方将能听到你的声音。你随时可以静音或挂断。') +
+          (offer ? '\n\n记住后，本档案所有伙伴的普通通话和桌宠通话使用' + label +
+            '时都不再询问。可在「偏好设置」中取消授权。' : ''),
+        buttons: offer ? ['取消', '仅允许本次', '允许并记住'] : ['取消', consent ? '仅允许本次' : '允许'],
+        defaultId: 0, cancelId: 0, noLink: true
       });
-      if (choice.response !== 1 || !request.valid()) return false;
+      remember = offer && choice.response === 2;
+      if ((choice.response !== 1 && !remember) || !request.valid()) return false;
     }
-    if (status(electron, kind) === 'not-determined' && electron.systemPreferences?.askForMediaAccess) {
-      if (!await electron.systemPreferences.askForMediaAccess(kind)) return false;
+    const access = status(electron, kind);
+    let approved = access === 'granted';
+    if (access === 'not-determined' && electron.systemPreferences?.askForMediaAccess) {
+      approved = await electron.systemPreferences.askForMediaAccess(kind);
+      if (!approved) return false;
     }
     if (!request.valid()) return false;
-    granted.add(kind);
-    return true;
+    return remember && approved ? 'remember' : true;
   }
   function clicked(event) {
     if (!pending && event.sender === wc && current(event.senderFrame)) {
+      captureClick = null;
       selection = null;
       clickUntil = performance.now() + 2000;
     }
@@ -205,9 +238,31 @@ export function secureMedia({ electron, window, origin, allow, wake = false, hid
     const type = details.mediaTypes[0], frame = wc.mainFrame;
     if (permission === 'display-capture' && type === 'video') return choose(frame, callback, true);
     const kind = type === 'audio' ? 'microphone' : type === 'video' ? 'camera' : '';
-    if (permission !== 'media' || !kind || !enabled(kind)) return callback(false);
+    if (permission !== 'media' || !kind) return callback(false);
+    // Remembering a device suppresses only the app's dialog. A voice wake
+    // authorizes the call's microphone, never its camera.
+    let action;
+    if (consent && !(wake && kind === 'microphone')) {
+      const click = captureClick;
+      captureClick = null;
+      if (click?.kind !== kind || click.frame !== frame || performance.now() >= click.until) return callback(false);
+      action = click.action;
+    }
+    if (!enabled(kind)) return callback(false);
     const request = activeRequest(frame, kind, callback, false);
-    authorize(kind, request).then(ok => request.done(ok && request.valid()), () => request.done(false));
+    authorize(kind, request, action).then(decision => {
+      if (!decision || !request.valid()) return request.done(false);
+      if (decision === 'remember') {
+        try { consent.remember(kind); } catch { /* The one-call grant remains valid. */ }
+      }
+      granted.add(kind);
+      // An explicit video answer opens the microphone first. Allow exactly
+      // one camera request after the call connects (dial timeout is 42 s).
+      if (action === 'answer-video') {
+        captureClick = { kind: 'camera', frame, action: 'camera', until: performance.now() + 60000 };
+      }
+      request.done(true);
+    }, () => request.done(false));
   });
   session.setDisplayMediaRequestHandler((request, callback) => {
     const chosen = selection;
@@ -231,12 +286,16 @@ export function secureMedia({ electron, window, origin, allow, wake = false, hid
     wc.off('destroyed', dispose);
     wc.off('render-process-gone', dispose);
     wc.off('did-start-navigation', navigation);
-    if (!wc.isDestroyed()) wc.ipc.off('dragon:share-click', clicked);
+    if (!wc.isDestroyed()) {
+      wc.ipc.off('dragon:share-click', clicked);
+      if (consent) wc.ipc.off('dragon:capture', capture);
+    }
     session.setPermissionCheckHandler(() => false);
     session.setPermissionRequestHandler(deny);
     session.setDisplayMediaRequestHandler(denyDisplay);
   }
   wc.ipc.on('dragon:share-click', clicked);
+  if (consent) wc.ipc.on('dragon:capture', capture);
   wc.on('did-start-navigation', navigation);
   wc.once('destroyed', dispose);
   wc.once('render-process-gone', dispose);
